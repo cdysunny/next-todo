@@ -21,6 +21,7 @@ test('数据库隔离两个账号：仅所有者可以读写任务，匿名不�
     `);
     await query('insert into auth.users values ($1), ($2)', [first, second]);
     await db.exec(await readFile(new URL('../supabase/migrations/202611200001_tasks.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261212131631_offline_tasks.sql',import.meta.url),'utf8'));
     await db.exec('set role anon');
     await rejects('select * from public.tasks');
     await rejects('insert into public.tasks (user_id, title) values ($1, $2)', [first, '匿名']);
@@ -48,5 +49,22 @@ test('数据库隔离两个账号：仅所有者可以读写任务，匿名不�
     assert.equal((await query('delete from public.tasks where id=$1 returning id', [created.id])).rows[0].id, created.id);
     await signIn(second);
     assert.deepEqual((await query('select title from public.tasks')).rows, [{ title: '任务 B' }]);
+    const rpc = 'select public.sync_task($1,$2,$3,$4,$5) as ok';
+    const id = crypto.randomUUID(), op = crypto.randomUUID();
+    const sync = async (base,patch,key=crypto.randomUUID()) =>
+      (await query(rpc,[second,key,id,base,patch])).rows[0].ok;
+    const base = {title:'原',is_important:false};
+    assert.equal(await sync(null,base,op),true);
+    assert.equal(await sync(null,base,op),true);
+    assert.equal(await sync(base,{title:'云端'}),true);
+    assert.equal(await sync(base,{notes:'本地'}),true);
+    assert.equal(await sync(base,{title:'覆盖'}),false);
+    assert.equal(await sync(base,null),false);
+    assert.deepEqual((await query('select title,notes from tasks where id=$1',[id])).rows,[{title:'云端',notes:'本地'}]);
+    await signIn(first);
+    await rejects(rpc,[second,op,id,null,base]);
+    await rejects('select * from offline.receipts');
+    await db.exec('reset role; set role anon');
+    await rejects(rpc,[second,op,id,null,base]);
   } finally { await db.close(); }
 });

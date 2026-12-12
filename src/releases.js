@@ -1,8 +1,8 @@
 const github = 'https://api.github.com/repos/cdysunny/next-todo/releases?per_page=50';
 const mirror = 'https://ijbrdkgfhqiodktqcqxo.supabase.co/storage/v1/object/public/android-updates/releases.json';
 function compare(a, b) {
-  const parts = a.split('.'), other = b.split('.');
-  return parts[0] - other[0] || parts[1] - other[1] || (parts[2] || 0) - (other[2] || 0);
+  const parts = a.split('.'), other = b.split('-')[0].split('.');
+  return parts[0] - other[0] || parts[1] - other[1] || (parts[2] || 0) - (other[2] || 0) || Number(b.includes('-'));
 }
 
 export function releases(rows, current) {

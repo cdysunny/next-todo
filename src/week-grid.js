@@ -58,11 +58,13 @@ export function renderWeekGrid(root, rows, monday, week, showDetail, schoolBlock
       const cell = node('div', '', 'week-cell'); cell.style.gridColumn = d + 1; cell.style.gridRow = index + 2; root.append(cell);
     }
   });
+  const occupied = new Set();
   for (const row of rows) {
     const periods = row.periods.split('-').map(Number);
     const first = schoolBlocks.findIndex(([a, b]) => periods[0] >= a && periods[0] <= b);
     const last = schoolBlocks.findIndex(([a, b]) => periods.at(-1) >= a && periods.at(-1) <= b);
     if (first < 0 || last < 0) continue;
+    for (let i = first; i <= last; i++) occupied.add(i);
     const card = node('button', '', 'week-course'); card.type = 'button';
     card.style.gridColumn = Number(row.day) + 1; card.style.gridRow = `${first + 2} / ${last + 3}`;
     const hash = [...row.title].reduce((n, c) => (n + c.codePointAt(0)) % 5, 0);
@@ -71,5 +73,8 @@ export function renderWeekGrid(root, rows, monday, week, showDetail, schoolBlock
     card.onclick = () => showDetail(row);
     root.append(card);
   }
+  const tracks = schoolBlocks.map((_,i)=>occupied.size && !occupied.has(i)
+    ? 'minmax(32px, .42fr)' : 'minmax(0, 1fr)');
+  root.style.setProperty('--week-tracks',tracks.join(' '));
   return range;
 }

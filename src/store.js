@@ -1,3 +1,4 @@
+import { cache } from './cache.js';
 import { createClient } from '@supabase/supabase-js';
 import { DAY } from './tasks.js';
 
@@ -31,9 +32,84 @@ export function cloudStore(userId) {
         after = page.at(-1).id;
       }
     },
-    async add(task) { return result(await client.from('tasks').insert({ ...task, user_id: userId }).select(columns).single()); },
-    async edit(id, patch) { return existing(result(await client.from('tasks').update(patch).eq('id', id).eq('user_id', userId).select(columns).maybeSingle())); },
-    async remove(id) { return existing(result(await client.from('tasks').delete().eq('id', id).eq('user_id', userId).select('id').maybeSingle())); }
+    async send(op) {
+      const {account,operation,task,base,patch} = op;
+      return result(await client.rpc('sync_task',{account,operation,task,base,patch}));
+    }
+  };
+}
+
+export function offlineStore(account, remote = cloudStore(account)) {
+  const key = ['tasks',account];
+  let active = true;
+  const empty = () => ({rows:[],queue:[],last:0});
+  const state = async () => (await cache(key)) ?? empty();
+  const change = fn => cache(key,(data=empty())=>{
+    if (!active) throw Error('会话已结束');
+    fn(data);
+    return data;
+  });
+  function enqueue(data,task,base,patch) {
+    const draft = base ? {...base,...patch} :
+      {...patch,id:task,created_at:new Date().toISOString(),completed_at:patch.completed_at ?? null};
+    data.queue.push({account,operation:crypto.randomUUID(),task,base,patch,draft});
+    data.rows = data.rows.filter(row=>row.id!==task);
+    if (patch) data.rows.push(draft);
+    return draft;
+  }
+  async function write(task,patch,create=false,expected) {
+    let result;
+    await change(data=>{
+      const base = create ? null : expected ?? existing(data.rows.find(row=>row.id===task));
+      result = enqueue(data,task,base,patch);
+    });
+    return result;
+  }
+  async function sync() {
+    const blocked = new Set();
+    while (active) {
+      const {queue} = await state();
+      for (const item of queue) if (item.conflict) blocked.add(item.task);
+      const op = queue.find(item=>!blocked.has(item.task));
+      if (!op) break;
+      if (!active) return;
+      const accepted = await remote.send(op);
+      if (typeof accepted !== 'boolean') throw Error('同步响应异常');
+      await change(data=>{
+        const item = data.queue.find(o=>o.operation===op.operation);
+        if (!item) return;
+        if (accepted) data.queue.splice(data.queue.indexOf(item),1);
+        else item.conflict = true;
+      });
+    }
+    if (!active) return;
+    const rows = await remote.list();
+    return change(data=>{
+      const pending = new Set(data.queue.map(o=>o.task));
+      data.rows = [...rows.filter(r=>!pending.has(r.id)),...data.rows.filter(r=>pending.has(r.id))];
+      for (const op of data.queue) if (op.conflict) op.cloud = rows.find(r=>r.id===op.task) ?? null;
+      data.last = Date.now();
+    });
+  }
+  return {
+    state, list:async()=> (await state()).rows,
+    add:patch=>write(crypto.randomUUID(),patch,true),
+    edit:(id,patch,row)=>write(id,patch,false,row), remove:(id,row)=>write(id,null,false,row),
+    sync:()=> navigator.locks ? navigator.locks.request('sync:'+account,sync) : sync(),
+    stop:()=>{active=false;},
+    clear:()=>cache(key,()=>undefined),
+    resolve:(task,copy)=>change(data=>{
+      const conflict = data.queue.find(o=>o.task===task && o.conflict);
+      if (!conflict || conflict.cloud === undefined) throw Error('请先联网获取云端版本');
+      const {draft} = data.queue.findLast(o=>o.task===task);
+      data.queue = data.queue.filter(o=>o.task!==task);
+      data.rows = data.rows.filter(r=>r.id!==task);
+      if (conflict.cloud) data.rows.push(conflict.cloud);
+      if (copy) {
+        const {id,created_at,...fields} = draft;
+        enqueue(data,crypto.randomUUID(),null,fields);
+      }
+    })
   };
 }
 

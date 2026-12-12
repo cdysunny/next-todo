@@ -14,9 +14,26 @@
     <main>
       <section id="auth" class="auth wrap" aria-labelledby="auth-title" hidden></section>
       <section id="dashboard" class="wrap dashboard" aria-labelledby="dashboard-title" hidden>
-        <nav id="app-nav" class="app-nav" aria-label="功能切换"><button type="button" id="todo-tab" aria-controls="todo-view" aria-pressed="true">待办</button><button type="button" id="course-tab" aria-controls="course-view" aria-pressed="false">课表</button></nav>
+        <nav id="app-nav" class="app-nav" aria-label="功能切换">
+          <button id="home-tab" aria-controls="home-view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg>今日</button>
+          <button id="todo-tab" aria-controls="todo-view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12V19Q20 21 18 21H5Q3 21 3 19V5Q3 3 5 3H15M8 11L12 15L22 4"/></svg>待办</button>
+          <button id="course-tab" aria-controls="course-view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H21V21H3ZM7 3V8M17 3V8M3 11H21M9 11V21M15 11V21"/></svg>课表</button>
+        </nav>
+        <p id="demo-note" class="demo" hidden>本地演示 · 仅保存在当前页面，刷新后重置。</p>
+        <div id="sync-panel" hidden role="status"></div>
+        <p id="task-action-error" class="error" role="alert" hidden></p>
+        <section id="home-view" hidden>
+          <p id="home-date"></p><h1 id="home-title"></h1>
+          <button id="glacier"><span id="hero-caption"></span><strong id="hero-title"></strong><span id="hero-detail"></span></button>
+          <div class="progress-card"><b>今日截止进度</b><span id="home-count"></span><progress id="home-progress" aria-label="今日截止进度"></progress></div>
+          <div class="home-section"><h2>优先处理</h2><button class="link" id="home-all">全部待办 ›</button></div>
+          <div id="home-tasks"></div>
+          <div class="home-section"><h2>剩余课程</h2><button class="link" id="home-week">看课表 ›</button></div>
+          <div id="home-classes"></div>
+          <button id="home-add" aria-label="添加任务">＋</button>
+        </section>
         <div id="todo-view">
-        <header class="heading"><p class="kicker">我的清单</p><h1 id="dashboard-title">先做哪件事？</h1><p id="demo-note" class="demo" hidden>本地演示 · 仅保存在当前页面，刷新后重置。配置 Supabase 后可登录和跨设备同步。</p></header>
+        <header class="heading"><p class="kicker">我的清单</p><h1 id="dashboard-title">我的待办</h1></header>
         <div class="layout">
           <section class="tasks" aria-label="任务清单">
             <form id="quick" class="quick">
@@ -28,7 +45,7 @@
             <div class="tabs" role="group" aria-label="任务状态"><button type="button" data-view="pending" aria-pressed="true">待办 <span class="tab-count"><span id="pending-count"></span></span></button><button type="button" data-view="done" aria-pressed="false">已完成 <span class="tab-count"><span id="done-count"></span></span></button></div>
             <div id="filter-bar" class="filter-bar" hidden><span id="filter-label"></span><button type="button" class="link" id="clear-filter">清除筛选</button></div>
             <div id="load-state" class="load-state" hidden><p id="load-message" role="status"></p><button type="button" class="link" id="retry-load" hidden>重试</button></div>
-            <p id="task-action-error" class="error" role="alert" hidden></p>
+
             <div id="lists"><div id="pending-list"></div><div id="done-list" hidden></div></div>
           </section>
           <aside class="overview" aria-labelledby="overview-title"><h2 id="overview-title">待办概览</h2><details id="overview" open><summary>待办概览 <span class="chevron" aria-hidden="true">⌄</span></summary><div class="chart"><div id="ring" aria-hidden="true"></div><div class="chart-total"><strong id="total">0</strong><span>件待办</span></div></div><div id="legend" class="legend"></div></details></aside>
@@ -85,10 +102,15 @@
           <details id="profile-reminders" class="course-card"><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 0 1 14 0c0 4 2 5 2 6H3c0-1 2-2 2-6ZM10 20q2 3 4 0M12 2v2"/></svg><span>手机上课提醒</span><small id="reminder-badge"></small></summary>
             <p id="reminder-info">每场课只提醒一次，不提醒智慧树或下课。iPhone 请先用 Safari 添加到主屏幕，再从桌面打开。</p>
             <div class="course-toolbar"><button type="button" id="course-install">添加到手机桌面</button><button type="button" id="course-enable">开启本机提醒</button><button type="button" id="course-test">发送测试通知</button><button type="button" id="course-disable">关闭本机提醒</button></div>
+            <button type="button" id="repair-notices" hidden disabled>重新同步提醒</button>
             <p id="course-push-state" role="status"></p>
           </details>
+          <div class="course-card" id="widget-settings" hidden>
+            <label><input id="widget-enabled" type="checkbox"> 桌面小组件显示课程和重要待办</label>
+            <p>长按安卓桌面，选择「小组件」添加。开启后，其他人也可能看到桌面上的内容。</p>
+          </div>
           <button id="sign-out" type="button" class="danger">退出登录</button>
-          <footer>待办与课表 · v1.7</footer>
+          <footer>待办与课表 · v2.0</footer>
         </dialog>
         <div id="notice" class="notice" hidden><p id="notice-text" role="status"></p><button type="button" id="notice-action" class="chip" hidden></button><button type="button" id="notice-close" class="link" aria-label="关闭提示">关闭</button></div>
       </section>

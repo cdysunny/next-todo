@@ -1,0 +1,12 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/desk_root"
+ android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+ android:background="@drawable/desk_bg" android:padding="12dp">
+ <TextView android:id="@+id/desk_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+ android:textColor="#245F99" android:textSize="13sp" android:textStyle="bold" android:text="先做哪件事"/>
+ <TextView android:id="@+id/desk_courses" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+ android:textColor="#102E4A" android:textSize="14sp" android:ellipsize="end" android:gravity="center_vertical"/>
+ <Chronometer android:id="@+id/desk_clock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+ android:textColor="#226497" android:visibility="gone"/>
+ <TextView android:id="@+id/desk_tasks" android:layout_width="match_parent" android:layout_height="wrap_content"
+ android:textColor="#124272" android:visibility="gone" android:maxLines="5" android:ellipsize="end" android:textSize="14sp"/>
+</LinearLayout>

@@ -1,8 +1,11 @@
 import './style.css';
-import { client, demo, cloudStore, memoryStore } from './store.js';
+import './glacier.css';
+import { todaySummary, currentWeek } from './schedule.js';
+import { client, demo, offlineStore, memoryStore } from './store.js';
 import { createScheduleUI } from './schedule-ui.js';
 import { createProfile } from './profile.js';
-import { androidApp } from './android-reminders.js';
+import { registerPlugin } from '@capacitor/core';
+import { androidApp, widgetData } from './android-reminders.js';
 import { createTaskStack } from './task-stack.js';
 import { GROUPS, summarize, groupOf, isOverdue, isUrgent, fields, localInput, endOfDay } from './tasks.js';
 
@@ -13,7 +16,7 @@ function button(text, className, action) { const node = el('button', text, class
 function message(node, text) { node.textContent = text; node.hidden = !text; }
 function readable(error, fallback) { return error instanceof Error && /[\u4e00-\u9fff]/u.test(error.message) ? error.message : fallback; }
 const auth = $('#auth'), dash = $('#dashboard'), quick = $('#quick'), editor = $('#editor'), editForm = $('#editor-form'), confirmDialog = $('#confirm');
-const courseUI = createScheduleUI(client);
+const courseUI = createScheduleUI(client, () => { if (!$('#home-view').hidden) render(); else publishWidget(); });
 const profile = createProfile(courseUI);
 const fmt = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const shortFmt = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -21,9 +24,9 @@ const formatDue = value => `${shortFmt.format(new Date(value))} 截止`;
 const preferredMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let store, userId, deck = [], view = 'pending', filter = null, editing = null, editTrigger, editBusy = false;
 const stack = createTaskStack({
-  saveNote: async (id, notes) => {
+  saveNote: async (id, notes, original) => {
     let saved;
-    await write(s => s.edit(id, { notes }), row => { saved = row; put(row); });
+    await write(s => s.edit(id, { notes }, original), row => { saved = row; put(row); });
     return saved;
   },
   editTask: row => openEditor(row, taskTitle(row.id)),
@@ -80,9 +83,67 @@ function updateCount(selector, current) {
       { transform: 'translateY(0)', opacity: 1 }], { duration: 180, easing: 'ease-out' });
   }
 }
+const cnDate = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'long'});
+const cnTime = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+$('#home-all').onclick = () => { $('#todo-tab').click(); filter = null; changeView('pending'); };
+$('#home-add').onclick = () => { $('#home-all').click(); quick.elements.title.focus(); };
+$('#home-week').onclick = () => { $('#course-tab').click(); $('#course-week').click(); };
+$('#profile').addEventListener('close', () => render());
+function renderHome(now, pending) {
+  const { classes, monday, loading, failed } = courseUI.snapshot();
+  const { remaining, minutes, total, done } = todaySummary(classes, deck, now);
+  const week = monday && currentWeek(monday);
+  $('#home-date').textContent = cnDate.format(now) + (week > 0 && week <= 30 ? ' · 第 '+week+' 周' : '');
+  const hour = parseInt(cnTime.format(now),10);
+  const name = $('#profile-name').textContent;
+  $('#home-title').textContent = (hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好') + (name && name !== '我的账号' ? '，'+name : '');
+  const next = remaining[0], first = pending[0];
+  const status = loading ? '正在读取课程…' : failed ? '未能读取课表，点击重试' : monday ? '今天没有剩余课程' : '点击头像导入课表';
+  const detail = c => cnTime.format(new Date(c.starts_at)) + ' · ' + (c.place || '地点待定');
+  $('#hero-caption').textContent = next ? '下一节课 · 还有 '+minutes+' 分钟' : first ? '建议先做' : '今日安排';
+  $('#hero-title').textContent = next?.title || first?.title || (hasLoaded ? '暂无待办' : $('#load-message').textContent);
+  $('#hero-detail').textContent = next ? detail(next) : first?.due_at ? formatDue(first.due_at) : status;
+  $('#glacier').onclick = next ? () => courseUI.showDetail(next) : first ? () => stack.open(pending, first.id) : () => $('#home-all').click();
+  $('#home-count').textContent = done+' / '+total;
+  $('#home-progress').max = total || 1; $('#home-progress').value = done;
+  $('#home-tasks').replaceChildren(...(pending.length ? pending.slice(0,2).map(t=>makeRow(t,now,false,pending)) :
+    [button(hasLoaded ? '添加一件事' : $('#load-message').textContent, 'link', () => $(hasLoaded?'#home-add':'#home-all').click())]));
+  $('#home-classes').replaceChildren(...(next ? remaining.map(c=>button(detail(c)+'　'+c.title,'home-course',()=>courseUI.showDetail(c))) :
+    [button(status,'link',()=>$(monday || failed ? '#course-tab':'#profile-open').click())]));
+}
+
+const widget = androidApp && !demo ? registerPlugin('DeskWidget') : null;
+const toggle = $('#widget-enabled');
+let lastWidget, widgetTarget;
+function publishWidget() {
+  if (!widget) return;
+  const enabled = userId && toggle.checked;
+  const snapshot = courseUI.snapshot();
+  if (enabled && (!hasLoaded || snapshot.loading)) return;
+  const json = enabled ? JSON.stringify(widgetData(snapshot.classes,deck)) : '';
+  if (lastWidget === json) return;
+  lastWidget = json;
+  widget.update({json}).catch(()=>{lastWidget=undefined; notice('桌面小组件更新失败，请重试。');});
+}
+function openWidget(target) {
+  if (!store) { widgetTarget=target; return; }
+  if ($('#profile').open) $('#profile').close();
+  $(target==='tasks'?'#todo-tab':'#course-tab').click();
+}
+if (widget) {
+  $('#widget-settings').hidden=false;
+  widget.addListener('navigate',({target})=>openWidget(target));
+  toggle.onchange=()=>{
+    localStorage.setItem('widgets:'+userId,String(toggle.checked));
+    publishWidget();
+  };
+}
+
 function render() {
   if (!store) return;
+  publishWidget();
   const now = Date.now(), { pending, done, counts } = summarize(deck, now);
+  if (!$('#home-view').hidden) renderHome(now, pending);
   const visiblePending = filter === null ? pending : pending.filter(row => groupOf(row, now) === filter);
   updateCount('#pending-count', pending.length);
   updateCount('#done-count', done.length);
@@ -167,6 +228,54 @@ function changeView(next) {
 for (const control of $$('[data-view]')) control.onclick = () => changeView(control.dataset.view);
 $('#clear-filter').onclick = () => { filter = null; render(); $('[data-view="pending"]').focus({ preventScroll: true }); };
 
+const panel = $('#sync-panel');
+function showSync(source,data,reason='') {
+  if (source !== store) return;
+  panel.hidden = false;
+  const time = data.last ? '上次同步 '+shortFmt.format(data.last) : '尚未同步';
+  panel.replaceChildren(el('span',[reason,time,data.queue.length+' 项待同步'].filter(Boolean).join(' · ')),
+    button('同步','link',()=>void refresh(source)));
+  for (const op of data.queue.filter(o=>o.conflict && o.cloud !== undefined)) {
+    const last = data.queue.findLast(o=>o.task===op.task);
+    const box = el('div','本地'+(last.patch?'':'已删除')+'「'+last.draft.title+'」 · 云端'+(op.cloud?'「'+op.cloud.title+'」':'已删除'));
+    for (const copy of [false,true]) box.append(button(copy?'另存为新任务':'使用云端','link',async()=>{
+      try { await source.resolve(op.task,copy); if(store===source) void load(); }
+      catch { if(store===source) notice('未能处理冲突，请重试。'); }
+    }));
+    panel.append(box);
+  }
+}
+async function refresh(source) {
+  if (!source?.sync || source !== store) return;
+  if (source.busy) { source.again=true; return; }
+  source.busy=true;
+  const version = writeVersion;
+  try {
+    const state = await source.state();
+    if (source!==store) return;
+    showSync(source,state,navigator.onLine?'同步中':'离线');
+    if (!navigator.onLine || source!==store) return;
+    const {data:{session}} = await client.auth.getSession();
+    if (source !== store) return;
+    if (!session || session.user.id!==userId || session.expires_at*1000<=Date.now()) {
+      showSync(source,state,'请重新登录后同步');
+      panel.append(button('重新登录','link',()=>{clearDashboard(); showAuth('login');}));
+      return;
+    }
+    const data = await source.sync();
+    if (source!==store) return;
+    showSync(source,data);
+    if (!writeCount && version===writeVersion) { deck=data.rows; render(); }
+  } catch(error) {
+    const data = await source.state().catch(()=>null);
+    if (data) showSync(source,data,error.code==='PGRST202'?'服务器尚未升级':error.code==='42501'?'请重新登录':'同步失败，已保留本机数据');
+  } finally {
+    source.busy=false;
+    if(source.again) {source.again=false; void refresh(source);}
+  }
+}
+for (const event of ['online','offline']) window.addEventListener(event,()=>void refresh(store));
+
 async function load(initial = false) {
   if (!store || (writeCount && !initial)) return;
   const source = store, ticket = ++loadTicket, version = writeVersion;
@@ -174,12 +283,13 @@ async function load(initial = false) {
   try {
     const rows = await source.list();
     if (source !== store || ticket !== loadTicket || version !== writeVersion) return;
-    deck = rows; hasLoaded = true; $('#load-state').hidden = true; render();
+    deck = rows; hasLoaded = true; void refresh(source); $('#load-state').hidden = true; render();
   } catch {
     if (source !== store || ticket !== loadTicket || version !== writeVersion) return;
     $('#load-state').hidden = false;
     $('#load-message').textContent = hasLoaded ? '没有同步到最新待办。当前显示上次载入的内容。' : '暂时无法载入待办，请检查网络后重试。';
     $('#retry-load').hidden = false;
+    render();
   }
 }
 $('#retry-load').onclick = () => void load();
@@ -202,6 +312,7 @@ async function write(operation, update) {
     if (source === store) {
       writeCount--;
       if (needsLoad && !writeCount) void load();
+      else if (!writeCount) void refresh(source);
     }
   }
 }
@@ -217,7 +328,7 @@ async function removeCompleted(row) {
     || rowBusy.has(row.id) || !deck.find(task => task.id === row.id)?.completed_at) return;
   rowBusy.add(row.id); render();
   try {
-    if (await write(s => s.remove(row.id), () => removeFromDeck(row.id))) notice(`已删除：${row.title}`);
+    if (await write(s => s.remove(row.id,row), () => removeFromDeck(row.id))) notice(`已删除：${row.title}`);
   } catch (error) { notice(readable(error, '未能删除任务，请重试。')); }
   finally { if (store === source) { rowBusy.delete(row.id); render(); } }
 }
@@ -242,7 +353,7 @@ async function setCompleted(row, completed) {
   rowBusy.add(row.id); render();
   try {
     if (!await write(async s => {
-      const saved = await s.edit(row.id, { completed_at: completed ? new Date().toISOString() : null });
+      const saved = await s.edit(row.id, { completed_at: completed ? new Date().toISOString() : null }, row);
       if (completed && source === store) await settleCompletedRow(row.id);
       return saved;
     }, put)) return;
@@ -332,7 +443,7 @@ editForm.onsubmit = async event => {
   }));
   if (!Object.keys(patch).length) { await closeEditor(); return; }
   editorBusy(true, true); message($('#editor-error'), '');
-  try { if (await write(s => s.edit(id, patch), put)) { await closeEditor(); if (source === store) notice(`已保存：${values.title}`); } }
+  try { if (await write(s => s.edit(id, patch, editing), put)) { await closeEditor(); if (source === store) notice(`已保存：${values.title}`); } }
   catch (error) { message($('#editor-error'), readable(error, '未能保存修改，已保留输入，请重试。')); }
   finally { if (source === store) editorBusy(false); }
 };
@@ -342,7 +453,7 @@ $('#delete-task').onclick = async () => {
   if (!await ask('删除这件待办？', `「${row.title}」删除后不可恢复。`, '删除') || source !== store) return;
   editorBusy(true); message($('#editor-error'), '');
   try {
-    if (await write(s => s.remove(row.id), () => removeFromDeck(row.id))) {
+    if (await write(s => s.remove(row.id,row), () => removeFromDeck(row.id))) {
       await closeEditor(); if (source === store) notice(`已删除：${row.title}`);
     }
   } catch (error) { message($('#editor-error'), readable(error, '未能删除任务，请重试。')); }
@@ -350,7 +461,14 @@ $('#delete-task').onclick = async () => {
 };
 
 function clearDashboard() {
+  store?.stop?.();
+  panel.hidden=true; panel.replaceChildren();
+  $('#home-tasks').replaceChildren(); $('#home-classes').replaceChildren();
+  $('#glacier').onclick = null;
+  for (const node of $$('#home-view h1, #glacier > span, #hero-title, #home-date, #home-count')) node.textContent = '';
   profile.reset();
+  toggle.checked=false;
+  publishWidget();
   courseUI.reset();
   stack.reset();
   store = null; userId = null; deck = []; view = 'pending'; filter = null; editing = null; editTrigger = null;
@@ -364,12 +482,15 @@ function clearDashboard() {
 }
 function showDashboard(id, email) {
   if (store && userId === id) return;
-  clearDashboard(); userId = id; store = demo ? memoryStore() : cloudStore(id);
+  clearDashboard(); userId = id; store = demo ? memoryStore() : offlineStore(id);
   auth.hidden = true; auth.replaceChildren(); dash.hidden = false; $('#demo-note').hidden = !demo;
-  courseUI.reset(demo ? undefined : id); courseUI.showFromNotification();
+  toggle.checked=!!widget && localStorage.getItem('widgets:'+id)==='true';
+  courseUI.reset(demo ? undefined : id);
   profile.reset(id, email);
+  $('#home-tab').click(); courseUI.showFromNotification();
   if (demo && params.has('profile')) $('#profile-open').click();
   render(); void load(true);
+  if (widgetTarget) {openWidget(widgetTarget); widgetTarget=null;}
 }
 
 function authURL(mode, base = site) { const target = new URL(base); if (mode !== 'login') target.searchParams.set('view', mode); return target; }
@@ -479,16 +600,31 @@ function showAuth(mode, initialNotice = '') {
 
 $('#sign-out').onclick = async () => {
   const account = userId;
-  if (!await ask('确认退出登录？', demo ? '本地预览不会退出真实账号。' : '下次使用需要重新登录。', '退出登录') || account !== userId) return;
+  const source = store;
+  const pending = !demo && (await source.state().catch(()=>null))?.queue.length;
+  if (source !== store) return;
+  if (!await ask('确认退出登录？', pending ? '还有 '+pending+' 项未同步，退出将放弃这些更改。' : demo ? '本地预览不会退出真实账号。' : '下次使用需要重新登录。', '退出登录') || account !== userId) return;
   if (demo) { $('#profile').close(); notice('本地预览中，没有登录真实账号。'); return; }
   const control = $('#sign-out'); control.disabled = true;
-  try { await courseUI.beforeSignOut(); const { error } = await client.auth.signOut({ scope: 'local' }); if (error) throw error; }
+  try { await courseUI.beforeSignOut(); if (source!==store) return; const { error } = await client.auth.signOut({ scope: 'local' }); if (error) throw error; await source.clear(); }
   catch { if ($('#profile').open) $('#profile-message').textContent = '退出登录失败，请重试。'; else notice('退出登录失败，请重试。'); }
   finally { control.disabled = false; }
 };
+const ownerKey = 'offline-owner:'+import.meta.env.VITE_SUPABASE_URL;
+function restoreOffline() {
+  if (navigator.onLine || recoveryLink || awaitingRecovery || recovery) return false;
+  const owner = localStorage.getItem(ownerKey);
+  if (!owner) return false;
+  showDashboard(owner);
+  return true;
+}
 function authEvent(event, session) {
+  if (session && !recoveryLink) localStorage.setItem(ownerKey,session.user.id);
+  if (!session && event==='INITIAL_SESSION' && restoreOffline()) return;
   if (event === 'PASSWORD_RECOVERY' && session && awaitingRecovery) { recovery = true; clearDashboard(); showAuth('reset'); return; }
   if (event === 'SIGNED_OUT') {
+    localStorage.removeItem(ownerKey);
+    if (userId) localStorage.removeItem('widgets:'+userId);
     const expired = Boolean(store) && !$('#sign-out').disabled;
     recovery = false; awaitingRecovery = false; clearDashboard(); authMode = 'login'; history.replaceState({}, '', site);
     showAuth('login', expired ? '会话已结束，请重新登录。' : ''); return;
@@ -520,7 +656,7 @@ if (demo) {
 }
 else if (!client) showAuth('unconfigured');
 else {
-  showAuth('loading');
+  if (!restoreOffline()) showAuth('loading');
   client.auth.onAuthStateChange((event, session) => { queueMicrotask(() => authEvent(event, session)); });
   const { data } = await client.auth.getSession().catch(() => ({ data: null }));
   if (recoveryLink) {

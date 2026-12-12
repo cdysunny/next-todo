@@ -65,7 +65,7 @@ async function updates() {
   await page.getByText('版本记录', { exact: true }).click();
   await page.getByText(/v1.4/).first().waitFor();
   await button('立即更新').click();
-  await page.getByRole('progressbar').waitFor();
+  await page.getByRole('progressbar',{name:'下载进度'}).waitFor();
   await button('后台下载').click();
   await button('返回').click();
   await button('课表').click();
@@ -115,6 +115,7 @@ async function profile() {
 async function deletion() {
   const page = await browser.newPage({ viewport: { width: 360, height: 780 } });
   await page.goto(await serve());
+  await page.locator('#todo-tab').click();
   const completed = page.getByRole('button', { name: /^已完成/ });
   await page.getByRole('button', { name: '完成：提交方案初稿', exact: true }).click();
   await page.getByText('已完成：提交方案初稿', { exact: true }).waitFor();
@@ -183,6 +184,7 @@ async function registration() {
 async function taskMotion() {
   const page = await browser.newPage({ reducedMotion: 'no-preference' });
   await page.goto(await serve());
+  await page.locator('#todo-tab').click();
   const check = page.getByRole('button', { name: '完成：提交方案初稿', exact: true });
   await check.hover();
   await page.mouse.down();
@@ -198,10 +200,75 @@ async function taskMotion() {
   await check.waitFor();
 }
 
+async function offlineTasks() {
+  const page = await browser.newPage();
+  await page.goto(await serve());
+  await page.evaluate(async ()=>{
+    const mod = await import('/src/store.js');
+    const store = mod.offlineStore('a', {send:async()=>{throw Error('offline')}});
+    const row = await store.add({title:'本地草稿'});
+    await store.edit(row.id,{notes:'补充'});
+    await store.sync().catch(()=>{});
+  });
+  await page.reload();
+  const result = await page.evaluate(async ()=>{
+    const {offlineStore} = await import('/src/store.js');
+    const stale = offlineStore('c',{list:async()=>[{id:'x',title:'云端改动'}]});
+    await stale.sync();
+    await stale.edit('x',{title:'本地改动'},{id:'x',title:'打开编辑时的标题'});
+    if ((await stale.state()).queue[0].base.title!=='打开编辑时的标题') return 'stale edit';
+    const seen = [];
+    const store = offlineStore('a',{send:async op=>{seen.push(op.operation);return false},list:async()=>[]});
+    const rows = await store.list();
+    await store.sync();
+    const state = await store.state();
+    await store.resolve(state.queue[0].task,true);
+    return [rows[0].notes,(await offlineStore('b').list()).length,state.queue[0].conflict,
+      seen.length,(await store.state()).queue.length,(await store.list())[0].title];
+  });
+  assert.deepEqual(result,['补充',0,true,1,1,'本地草稿']);
+  await page.close();
+}
+
+async function cachedCourse() {
+  const page = await browser.newPage();
+  await page.goto(await serve());
+  await page.locator('#demo-note').waitFor();
+  const read = account => page.evaluate(async account => {
+    const { createScheduleUI } = await import('/src/schedule-ui.js');
+    const ui = createScheduleUI({from(table) {
+      if (window.failLoad) throw Error('offline');
+      const data = table === 'schedule_terms' ? [{term:'秋',monday:'2026-11-23',blocks:[[1,2,'08:00','09:40'],[3,4,'10:20','11:55']]}]
+        : [{title:'机械设计',place:'一楼',periods:'1-2',week:1,day:1,starts_at:'2026-11-23T00:00:00Z'}];
+      const q = {select:()=>q,order:()=>q,eq:()=>q,limit:()=>q,then:r=>r({data})};
+      return q;
+    }});
+    ui.reset(account);
+    document.querySelector('#course-tab').click();
+    while (ui.snapshot().loading) await new Promise(r=>setTimeout(r,10));
+    document.querySelector('#course-week').click();
+    return document.querySelector('#course-grid').innerText;
+  },account);
+  assert.match(await read('a'),/机械设计/);
+  await page.reload();
+  await page.locator('#demo-note').waitFor();
+  await page.evaluate(()=>window.failLoad=true);
+  assert.match(await read('a'),/11:55/);
+  assert.doesNotMatch(await read('b'),/机械设计/);
+  await page.close();
+}
+
 async function todayCourse() {
   const page = await browser.newPage({ viewport: { width: 360, height: 640 }, hasTouch: true, reducedMotion: 'no-preference' });
   await page.clock.setFixedTime(new Date('2026-11-24T09:00:00+08:00'));
   await page.goto(await serve());
+  await page.locator('#home-view').waitFor({timeout:2500});
+  await page.locator('#home-view').getByRole('button', {name:'完成：提交方案初稿'}).click();
+  await page.locator('#home-view').getByText('提交方案初稿',{exact:true}).waitFor({state:'hidden'});
+  await page.locator('#todo-tab').click();
+  await page.getByRole('button',{name:/^已完成/}).click();
+  await page.locator('#done-list').getByText('提交方案初稿',{exact:true}).waitFor();
+  await page.locator('#home-tab').click();
   await page.locator('#demo-note').waitFor();
   await page.evaluate(async () => {
     const { createScheduleUI } = await import('/src/schedule-ui.js');
@@ -230,7 +297,16 @@ async function todayCourse() {
   assert.equal(await skeleton.locator('.week-placeholder-card').count(), 10);
   assert.equal(await skeleton.evaluate(node => getComputedStyle(node, '::after').animationName), 'course-shimmer');
   assert.equal(await page.locator('#course-view').getAttribute('aria-busy'), 'true');
-  await page.evaluate(() => window.finishCourseLoad());
+  await page.evaluate(() => {
+    const skeleton = document.querySelector('#course-skeleton');
+    const observer = new MutationObserver(()=>{
+      if (!skeleton.hidden) return;
+      window.courseEntered = document.querySelector('#course-list').getAnimations().some(a=>a.effect.getTiming().delay>0);
+      observer.disconnect();
+    });
+    observer.observe(skeleton,{attributes:true});
+    window.finishCourseLoad();
+  });
   await skeleton.waitFor({ state: 'hidden' });
   const next = page.getByRole('region', { name: '下一场课' });
   assert.equal(await next.count(), 1, 'today should highlight the next class');
@@ -238,12 +314,13 @@ async function todayCourse() {
   assert.match(await next.innerText(), /10:20/);
   assert.match(await next.innerText(), /二号楼 201/);
   assert.match(await next.innerText(), /3–6节/);
-  assert.ok(await page.locator('#course-list').evaluate(node => node.getAnimations().length > 0), 'today list enters after the featured course');
+  assert.ok(await page.evaluate(()=>window.courseEntered), 'today list enters after the featured course');
   await page.getByRole('button', { name: '按周查看' }).click();
   assert.equal(await next.count(), 0);
   const grid = page.locator('#course-grid');
   await grid.waitFor({ timeout: 1000 });
   assert.equal(await grid.locator('.week-day').count(), 7);
+  assert.ok(await grid.evaluate(node => node.getBoundingClientRect().bottom <= document.querySelector('#app-nav').getBoundingClientRect().top));
   assert.equal(await grid.locator('.week-time').count(), 6);
   assert.match(await grid.innerText(), /08:00/);
   assert.match(await grid.innerText(), /21:40/);
@@ -280,9 +357,37 @@ async function todayCourse() {
   assert.equal(await grid.evaluate(list => list.getAnimations({ subtree: true }).length), 0);
 }
 
+async function phoneGrid() {
+  const page = await browser.newPage({ viewport:{width:390,height:800},hasTouch:true });
+  await page.goto(await serve());
+  await page.locator('#course-tab').tap();
+  const measure = () => page.evaluate(async()=>{
+    const {renderWeekGrid}=await import('/src/week-grid.js');
+    const grid=document.querySelector('#course-grid');
+    grid.hidden=false;
+    document.querySelector('#course-week-nav').hidden=false;
+    document.querySelector('#course-week-settings').hidden=false;
+    const rows=['概率论与数理统计','机械工程材料及热处理','电工电子技术B','公差配合与技术测量'].map((title,i)=>({
+      title,day:i+1,periods:String(i*2+1)+'-'+(i*2+2),place:i===2?'零号教室021':i===1?'甲工楼A座6205':'允明楼1226'
+    }));
+    if (innerHeight>=800) rows.push({...rows[1],periods:'9-10'},{...rows[0],periods:'11-12'});
+    renderWeekGrid(grid,rows,'2026-09-07',14,()=>{},Array.from({length:6},(_,i)=>[i*2+1,i*2+2,'08:30','09:40']));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    return {clipped:[...grid.querySelectorAll('.week-course,.week-course *')].filter(n=>n.scrollHeight>n.clientHeight+1 || n.scrollWidth>n.clientWidth+1).map(n=>n.textContent),
+      covered:grid.getBoundingClientRect().bottom>document.querySelector('#app-nav').getBoundingClientRect().top,
+      highlight:getComputedStyle(document.querySelector('#course-tab svg')).webkitTapHighlightColor};
+  });
+  for (const [width,height] of [[390,800],[360,640],[412,880]]) {
+    await page.setViewportSize({width,height});
+    assert.deepEqual(await measure(),{clipped:[],covered:false,highlight:'rgba(0, 0, 0, 0)'});
+  }
+  await page.close();
+}
+
 async function stackedTasks() {
   const page = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true });
   await page.goto(await serve());
+  await page.locator('#todo-tab').click();
   const first = page.locator('#pending-list .task-title').first();
   await first.waitFor();
   const order = await page.locator('#pending-list .task-title strong').allTextContents();
@@ -342,7 +447,8 @@ async function stackedTasks() {
 }
 
 try {
-  for (const check of [androidUpdates, updates, profile, deletion, registration, taskMotion, todayCourse, stackedTasks]) {
+  for (const check of [phoneGrid, offlineTasks, cachedCourse, androidUpdates, updates, profile, deletion, registration, taskMotion, todayCourse, stackedTasks]) {
+    if (process.env.SMOKE_ONLY && check.name !== process.env.SMOKE_ONLY) continue;
     try { await check(); console.log(`PASS ${check.name}`); }
     catch (error) { process.exitCode = 1; console.error(`FAIL ${check.name}:`, error); }
   }

@@ -1,0 +1,66 @@
+:root {
+  --paper: light-dark(#f5f7fc,#11182a); --surface:light-dark(white,#1e2942);
+  --ink:light-dark(#202944,#edf2ff); --muted:light-dark(#63718e,#adbbd5);
+  --green:light-dark(#3755db,#99baff); --on-green:light-dark(white,#182446);
+  --border:light-dark(#dfe5f2,#34435e); --tint:light-dark(#e8edff,#304472);
+  --group-2:#647fec; --group-3:#8494bb;
+}
+.dashboard {padding-bottom:calc(156px + env(safe-area-inset-bottom))}
+#app-nav {position:fixed;inset:auto 0 calc(12px + env(safe-area-inset-bottom));margin:0 auto;z-index:5;
+ width:min(90%,432px);padding:7px;background:var(--surface);box-shadow:0 6px 26px #192e6926;border-radius:32px;gap:0}
+#app-nav:before {content:'';position:absolute;background:var(--tint);border-radius:28px;width:calc((100% - 14px)/3);height:48px;transition:transform .3s var(--ease)}
+#app-nav:has(#todo-tab[aria-pressed=true]):before{transform:translateX(100%)}
+#app-nav:has(#course-tab[aria-pressed=true]):before{transform:translateX(200%)}
+#app-nav button{flex:1;position:relative;height:48px;display:flex;align-items:center;justify-content:center;gap:6px;background:none;border:none;padding:0;font-size:14px}
+#app-nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.notice{bottom:calc(84px + env(safe-area-inset-bottom));z-index:6}
+#home-view{max-width:640px;margin:18px auto;overflow-wrap:anywhere}
+#home-title{font-size:26px;margin:3px 0 18px}
+#home-date{color:var(--muted);font-size:13px}
+#glacier{display:grid;gap:8px;width:100%;color:white;text-align:left;padding:21px 30% 21px 20px;border:0;border-radius:24px;
+ background:url('./glacier.svg') right bottom/auto 100% no-repeat,linear-gradient(116deg,#3153dc,#597dfa 63%,#88c9ff);
+ box-shadow:0 10px 24px #4361ee30;min-height:158px;font-size:14px}
+#hero-title{font-size:24px;line-height:1.3}
+.progress-card,#home-tasks,#home-classes{background:var(--surface);border-radius:19px;box-shadow:0 5px 18px #21386306;overflow:hidden}
+.progress-card{padding:15px 17px;font-size:14px;margin-top:16px}
+#home-count{color:var(--green);float:right;font-weight:650}
+#home-progress{display:block;height:8px;margin-top:10px;width:100%;accent-color:var(--green);border:0}
+#home-progress::-webkit-progress-bar{background:var(--tint);border-radius:8px}
+#home-progress::-webkit-progress-value{background:linear-gradient(90deg,#4161ef,#74baff);border-radius:8px}
+.home-section{display:flex;align-items:center;justify-content:space-between;margin:12px 0 4px}
+.home-section .link{padding-right:0;font-size:13px}
+#home-tasks .task,.home-course{margin:0;border:0;border-radius:0;text-align:left;width:100%}
+#home-tasks .task+.task,.home-course+.home-course{border-top:1px solid var(--border)}
+.home-course{padding:16px}
+#home-add{position:fixed;bottom:calc(90px + env(safe-area-inset-bottom));right:max(18px,50% - 320px);border-radius:50%;height:50px;width:50px;border:none;background:#4361ee;color:white;box-shadow:0 6px 20px #3458e848;font-size:26px;padding:0}
+@media(max-width:720px){
+  #course-view .week-grid{height:clamp(275px,calc(100svh - 277px - env(safe-area-inset-bottom)),600px)}
+  .dashboard:has(#course-grid:not([hidden])) :is(#demo-note,#sync-panel){display:none}
+}
+@media(prefers-reduced-motion:reduce){#app-nav:before{transition:none}}
+#sync-panel {font-size:12px;color:#395976;overflow-wrap:anywhere;margin:6px 0}
+#sync-panel button {margin-left:10px;font-size:13px}
+#sync-panel div {padding:10px;background:#e4f2ff;border-radius:12px}
+/* Preserve keyboard focus and the rounded selection indicator on touch. */
+html { -webkit-tap-highlight-color: transparent; }
+@media(max-width:720px){
+  #course-view #course-grid {
+    grid-template-rows: 32px var(--week-tracks,repeat(5,minmax(0,1fr)));
+  }
+  #course-view .week-course {
+    container-type:size;
+    padding:2px 1px;
+    gap:2px;
+    line-height:1.14;
+    word-break:break-all;
+  }
+  #course-view .week-course :is(strong,span) {
+    display:block;
+    flex:none;
+    width:100%;
+    font-size:clamp(9px,min(32cqw,14cqh),12px);
+    -webkit-line-clamp:unset;
+  }
+  #course-view .week-course span {font-size:clamp(9px,min(31cqw,13.5cqh),10.5px)}
+  #course-view .week-course strong {overflow:hidden;flex-shrink:1}
+}

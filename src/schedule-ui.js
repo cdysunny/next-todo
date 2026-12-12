@@ -1,3 +1,4 @@
+import { cache } from './cache.js';
 import { beijingDate, currentWeek, dateCourses, readSchedule } from './schedule.js';
 import { androidApp, createAndroidReminders, maxAndroidNotices } from './android-reminders.js';
 import { fillWeekSkeleton, renderWeekGrid, termBlocks } from './week-grid.js';
@@ -34,7 +35,7 @@ function list(id, rows) {
   }));
 }
 
-export function createScheduleUI(client) {
+export function createScheduleUI(client, onChange = () => {}) {
   const android = androidApp ? createAndroidReminders() : null;
   let syncTicket = 0, phoneError = '';
   $('course-install').hidden = !!android;
@@ -65,13 +66,17 @@ export function createScheduleUI(client) {
       { duration: 230, delay, easing: 'ease-out', fill: 'backwards' });
   }
 
-  function selectView(value) {
+  function selectView(value, home = false) {
     open = value;
     if (!open) { stopEntry(); clearTimeout(refreshToday); }
-    $('course-view').hidden = !open; $('todo-view').hidden = open;
-    $('todo-tab').setAttribute('aria-pressed', String(!open)); $('course-tab').setAttribute('aria-pressed', String(open));
-    $('dashboard').setAttribute('aria-labelledby', open ? 'course-title' : 'dashboard-title');
-    if (open) { if (!loaded && !loading) void load(); else if (!loading) render(); }
+    $('course-view').hidden = !open; $('todo-view').hidden = open || home;
+    $('home-view').hidden = !home;
+    $('home-tab').setAttribute('aria-pressed', String(home));
+    $('todo-tab').setAttribute('aria-pressed', String(!open && !home)); $('course-tab').setAttribute('aria-pressed', String(open));
+    $('dashboard').setAttribute('aria-labelledby', home ? 'home-title' : open ? 'course-title' : 'dashboard-title');
+    if (open || home) { if (!loaded && !loading) void load(); else if (!loading) render(); }
+    window.scrollTo(0,0);
+    onChange();
   }
 
   function render(wave = false) {
@@ -128,14 +133,15 @@ export function createScheduleUI(client) {
 
   async function load(preferred) {
     if (!owner) { render(); return; }
-    const token = ++epoch;
+    const token = ++epoch, key = ['courses', owner];
     clearTimeout(refreshToday); stopEntry(); nextCard.hidden = true;
     loading = true; loaded = false; monday = undefined; classes = []; weekSettings.hidden = true; list('course-list', []); text('course-load', '正在读取课表…');
     grid.hidden = true; skeleton.hidden = false; $('course-retry').hidden = true;
     $('course-view').setAttribute('aria-busy', 'true');
     termBox.disabled = true;
     try {
-      const { data, error } = await client.from('schedule_terms').select('*').order('term', { ascending: false });
+      if (!navigator.onLine) throw Error('offline');
+      const { data, error } = await client.from('schedule_terms').select('*').eq('user_id',owner).order('term', { ascending: false });
       if (error) throw error;
       if (epoch !== token) return;
       terms = data;
@@ -144,17 +150,32 @@ export function createScheduleUI(client) {
       const term = terms.find(row => row.term === termBox.value);
       if (term) {
         const result = await client.from('schedule_classes').select('week,day,periods,title,place,teacher,starts_at')
-          .eq('term', term.term).order('starts_at').order('periods').order('title').order('place').order('teacher').limit(1000);
+          .eq('user_id',owner).eq('term', term.term).order('starts_at').order('periods').order('title').order('place').order('teacher').limit(1000);
         if (result.error) throw result.error;
         if (epoch !== token) return;
         classes = result.data; monday = term.monday;
         blocks = termBlocks(classes, term.blocks === undefined ? localBlocks(owner,term.term) : term.blocks);
         selectedWeek = Math.min(numberOfWeeks(classes), Math.max(1, currentWeek(monday)));
       }
+      const saved = { term: term?.term, monday, classes, blocks, at: Date.now() };
+      const valid = terms.map(t=>t.term);
+      await cache(key, (prev=[]) => epoch !== token ? prev : term ?
+        [saved,...prev.filter(t=>valid.includes(t.term) && t.term !== saved.term)] : []).catch(()=>{});
+      if (epoch !== token) return;
       loaded = true; loading = false; skeleton.hidden = true; render(byWeek); preview(); refreshAndroid();
     } catch {
-      if (epoch === token) { text('course-load', '未能读取课表，请检查网络后重试。'); $('course-retry').hidden = false; }
-    } finally { if (epoch === token) { skeleton.hidden = true; $('course-view').removeAttribute('aria-busy'); loading = false; termBox.disabled = calibrating || !terms.length; weekSave.disabled = calibrating || !monday; } }
+      const records = await cache(key).catch(()=>null);
+      if (epoch !== token) return;
+      const saved = preferred ? records?.find(t=>t.term === preferred) : records?.[0];
+      $('course-retry').hidden = false;
+      if (!saved) { text('course-load', '未能读取课表，请检查网络后重试。'); return; }
+      terms = records;
+      termBox.replaceChildren(...terms.map(t=>new Option(t.term+' · 离线', t.term)));
+      termBox.value = saved.term;
+      ({ classes, monday, blocks } = saved);
+      selectedWeek = Math.min(numberOfWeeks(classes), Math.max(1,currentWeek(monday)));
+      loaded = true; loading = false; render(byWeek); preview();
+    } finally { if (epoch === token) { skeleton.hidden = true; $('course-view').removeAttribute('aria-busy'); loading = false; termBox.disabled = calibrating || !terms.length; weekSave.disabled = calibrating || !monday; onChange(); } }
   }
 
   function preview() {
@@ -177,6 +198,7 @@ export function createScheduleUI(client) {
     list('course-preview-list', rows.filter(row => row.week === chosenWeek));
   }
 
+  $('home-tab').onclick = () => selectView(false, true);
   $('todo-tab').onclick = () => selectView(false);
   $('course-tab').onclick = () => selectView(true);
   termBox.onchange = () => void load(termBox.value);
@@ -191,10 +213,15 @@ export function createScheduleUI(client) {
   $('course-prev').onclick = () => stepWeek(-1);
   $('course-next').onclick = () => stepWeek(1);
   $('course-current').onclick = () => { if (!monday || loading) return; selectedWeek = Math.min(numberOfWeeks(classes), Math.max(1, currentWeek(monday))); render(true); };
+  window.addEventListener('online', () => {
+    if (owner && !loading && !saving && !calibrating && !$('course-retry').hidden) void load(termBox.value);
+    refreshAndroid();
+  });
   $('course-retry').onclick = () => { if (!loading) void load(termBox.value); };
   weekSettings.ontoggle = () => { if (weekSettings.open && monday) { const value = currentWeek(monday); weekInput.value = value >= 1 && value <= 30 ? value : ''; } };
   $('course-week-form').onsubmit = async event => {
     event.preventDefault();
+    if (!navigator.onLine) {text('course-week-status','调整教学周需要联网。');return;}
     const week = weekInput.valueAsNumber, account = owner, term = termBox.value;
     if (!account || !term || loading || saving || calibrating || !Number.isInteger(week) || week < 1 || week > 30) return;
     const ticket = epoch;
@@ -232,6 +259,7 @@ export function createScheduleUI(client) {
   $('course-form').onsubmit = async event => {
     event.preventDefault();
     if (save.disabled || calibrating || !owner || !parsed || parsed.errors.length) return;
+    if (!navigator.onLine) {text('course-import-status','导入课表需要联网。');return;}
     const target = owner, ticket = fileEpoch, input = parsed, mondayValue = dateBox.value;
     saving = true; save.disabled = true; $('course-file').disabled = dateBox.disabled = true;
     save.textContent = '保存中…';
@@ -314,6 +342,7 @@ export function createScheduleUI(client) {
       try {
         const { enabled, display, exact } = await android.status(account);
         if (owner !== account || !$('profile').open) return;
+        $('repair-notices').disabled = !enabled || display !== 'granted' || !exact;
         badge(!enabled ? '未开启' : display !== 'granted' || !exact ? '待授权' : '已开启');
         pushButtons(!enabled || !exact || display !== 'granted', enabled && display === 'granted', enabled);
         $('course-enable').textContent = enabled && !exact ? '授权准时提醒' : '开启本机提醒';
@@ -392,6 +421,12 @@ export function createScheduleUI(client) {
     if (android) await android.disable(account); else await unsubscribe(account);
     return '本机提醒已关闭。';
   });
+  $('repair-notices').hidden = !android;
+  $('repair-notices').onclick = () => void perform(async account => {
+    await syncAndroid(account, ++syncTicket);
+    phoneError = '';
+    return '已核对本机上课提醒。';
+  });
   $('course-test').onclick = () => void perform(async account => {
     if (android) { await android.test(account); return '已发送本机测试通知，请查看通知栏。'; }
     const { sub, enabled } = await ownedSubscription(await registration(), account);
@@ -411,6 +446,8 @@ export function createScheduleUI(client) {
   });
 
   return {
+    snapshot: () => ({ classes, monday, loading, failed: !!owner && !loading && !loaded }),
+    showDetail,
     openSettings() {
       if (owner && !loaded && !loading) void load();
       if (!pushBusy) void pushState();
@@ -427,7 +464,12 @@ export function createScheduleUI(client) {
       $('course-form').reset(); $('course-file').disabled = dateBox.disabled = false; $('course-preview').hidden = true; $('course-import').open = false;
       save.disabled = true; save.textContent = '确认导入'; text('course-import-status', ''); text('course-load', ''); text('course-push-state', ''); pushButtons(false, false);
     },
-    beforeSignOut: () => { syncTicket++; return android ? android.disable(owner) : unsubscribe(owner); },
+    beforeSignOut: async () => {
+      const account = owner;
+      syncTicket++; epoch++;
+      await (android ? android.disable(account) : unsubscribe(account));
+      await cache(['courses',account],()=>undefined);
+    },
     showFromNotification() { if (openOnSignIn) { openOnSignIn = false; selectView(true); } },
   };
 }

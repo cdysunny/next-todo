@@ -96,3 +96,12 @@ export function dateCourses(courses, monday) {
 
 export const beijingDate = (date = new Date()) => new Date(+date + 8 * 3600_000).toISOString().slice(0, 10);
 export const currentWeek = (monday, date = beijingDate()) => Math.floor((Date.parse(`${date}T00:00:00Z`) - weekOne(monday)) / (7 * dayMs)) + 1;
+
+export function todaySummary(classes, tasks, now) {
+  const date = beijingDate(new Date(now));
+  const today = value => value && beijingDate(new Date(value)) === date;
+  const remaining = classes.filter(c => Date.parse(c.starts_at) > now && today(c.starts_at));
+  const due = tasks.filter(task => today(task.due_at));
+  return { remaining, minutes: remaining.length ? Math.ceil((Date.parse(remaining[0].starts_at) - now) / 60000) : 0,
+    total: due.length, done: due.filter(task => task.completed_at).length };
+}

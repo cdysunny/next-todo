@@ -32,3 +32,7 @@ test('主站失败时使用备用清单，两者失败不能误报为已是最�
   assert.equal((await checkFeed('1.6', fallback)).update.tag, 'v1.7');
   await assert.rejects(checkFeed('1.6', async () => new Response('', { status: 503 })));
 });
+test('测试版可升级到同号正式版，不回退至旧版',()=>{
+  assert.equal(releases([release('v2.0')],'2.0-beta.1').update?.tag,'v2.0');
+  assert.equal(releases([release('v1.7')],'2.0-beta.1').update,null);
+});

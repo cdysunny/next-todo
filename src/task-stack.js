@@ -155,7 +155,7 @@ export function createTaskStack({ saveNote, editTask, confirmDiscard, restoreFoc
     error.hidden = true;
     controls();
     try {
-      const updated = await saveNote(active().id, value);
+      const updated = await saveNote(active().id, value, active());
       if (ticket !== revision || !updated) return;
       rows[index] = updated;
       render();
