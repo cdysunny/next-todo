@@ -42,7 +42,26 @@ npm run build
 
 导入后可以展开「设置当前周」，把北京时间本周设为学校的指定周次。系统会调整该学期的上课日期和提醒，下周一自动递进。用「上一周／下一周」查看课表不会改变提醒。
 
+## 安卓安装包
+
+安卓应用打包了网页界面，不依赖 GitHub Pages 加载；用原来的邮箱和密码登录，待办和课表仍通过现有 Supabase 同步。新账号确认邮件和重置密码邮件会在浏览器打开网站，完成后可返回应用登录。
+
+安装后进入「个人主页 → 手机上课提醒」，开启本机提醒，按系统提示允许通知和「闹钟和提醒」，再按「发送测试通知」。安卓使用本地通知，不依赖下面的网页推送部署。不在应用内改课表时，其他设备上的课表修改须等本机下次联网打开应用同步。主动退出登录或关闭本机提醒会取消本机已安排的课程通知。一次最多安排最近 450 场课；应用再次打开时会检查后续课程。
+
+### 安卓应用内更新（从 v1.6 开始）
+
+首次手动安装 v1.6。之后从个人主页检查更新；每天首次打开自动检查。发布网页或只推送代码不会触发 APK 更新。
+
+1. 在 android/app/build.gradle 递增 versionCode 和 versionName，保留包名及原签名。示例：8、1.7。
+2. 在 cdysunny/next-todo 发布正式 GitHub Release，标签 v1.7，附件 next-todo-android-v1.7.apk（不超过 100 MiB）。不要上传签名密钥。说明正文写更新日志；仅必要更新在正文开头加 [required]。先验证下载可用再启用强制更新。
+3. 核对 GitHub Releases API 的附件 size 和 digest（sha256: 加 64 位小写十六进制值），先在测试机验证旧版升级。客户端读取最近 50 个 Release 中的正式 APK，按数字版本排序。
+4. 可选备用源：在本项目 Supabase Storage 的 android-updates 公共桶放同名 APK 和 releases.json（同 GitHub releases 列表的 JSON 数组，包括 tag_name、body、assets 的 name、size、digest）。只允许管理员写入。主站失败才使用，未配置时不影响主站。下载由系统管理，验证摘要、包名、版本和签名后交系统确认；如需授权，允许后返回点「立即安装」。
+
+本机编译需要 JDK 21、Android SDK 36 和构建工具。配置 `.env.local` 中已有的两个 `VITE_SUPABASE_*` 公开客户端变量，执行 `npm ci`、`npm run android:sync`，再在 `android` 目录执行 `.\gradlew.bat :app:assembleDebug`。调试包位于 `android/app/build/outputs/apk/debug/app-debug.apk`，仅用于测试。供升级安装的分发包应使用同一签名密钥，密钥不得进入仓库。
+
 ## 部署课表功能
+
+已部署当前周功能的项目，升级 v1.7 只需执行一次 `supabase/migrations/20261212085502_schedule_blocks.sql`，然后重新导入原课表以同步完整时间轴。旧课表仍按已保存的开课时间显示，不推算下课时间。
 
 1. 在 Supabase SQL Editor 按顺序执行 `supabase/migrations/202611230001_schedule.sql` 和 `supabase/migrations/20261123130933_set_schedule_current_week.sql`。已建好课表的项目只执行第二份脚本；不要重跑已应用的迁移。如果使用 CLI 管理迁移，请先确认项目的迁移历史与现有待办表状态一致。
 2. 用可信终端运行 `npx --yes web-push@3.6.7 generate-vapid-keys --json` 创建密钥对。用密码管理器生成独立的高熵随机值作为调度令牌。用 Supabase Dashboard 的 Edge Function Secrets 设置以下变量（不得提交到 GitHub）：

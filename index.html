@@ -10,7 +10,7 @@
     <title>先做哪件事 · 个人待办</title>
   </head>
   <body>
-    <header class="topbar"><div class="topbar-inner"><span class="brand"><span class="mark" aria-hidden="true">✓</span>先做哪件事</span><button id="sign-out" type="button" class="link" hidden>退出登录</button></div></header>
+    <header class="topbar"><div class="topbar-inner"><span class="brand"><span class="mark" aria-hidden="true">✓</span>先做哪件事</span><button id="profile-open" type="button" aria-label="个人主页" aria-haspopup="dialog" hidden><span class="portrait"></span></button></div></header>
     <main>
       <section id="auth" class="auth wrap" aria-labelledby="auth-title" hidden></section>
       <section id="dashboard" class="wrap dashboard" aria-labelledby="dashboard-title" hidden>
@@ -25,9 +25,10 @@
               <div id="quick-due" class="due-options" hidden><div><button type="button" class="chip" data-day="0">今天</button><button type="button" class="chip" data-day="1">明天</button><button type="button" class="link" data-day="clear">清除</button></div><input name="due" type="datetime-local" aria-label="具体截止时间"></div>
               <p id="quick-error" class="error" role="alert" hidden></p>
             </form>
-            <div class="tabs" role="group" aria-label="任务状态"><button type="button" data-view="pending" aria-pressed="true">待办 <span id="pending-count"></span></button><button type="button" data-view="done" aria-pressed="false">已完成 <span id="done-count"></span></button></div>
+            <div class="tabs" role="group" aria-label="任务状态"><button type="button" data-view="pending" aria-pressed="true">待办 <span class="tab-count"><span id="pending-count"></span></span></button><button type="button" data-view="done" aria-pressed="false">已完成 <span class="tab-count"><span id="done-count"></span></span></button></div>
             <div id="filter-bar" class="filter-bar" hidden><span id="filter-label"></span><button type="button" class="link" id="clear-filter">清除筛选</button></div>
             <div id="load-state" class="load-state" hidden><p id="load-message" role="status"></p><button type="button" class="link" id="retry-load" hidden>重试</button></div>
+            <p id="task-action-error" class="error" role="alert" hidden></p>
             <div id="lists"><div id="pending-list"></div><div id="done-list" hidden></div></div>
           </section>
           <aside class="overview" aria-labelledby="overview-title"><h2 id="overview-title">待办概览</h2><details id="overview" open><summary>待办概览 <span class="chevron" aria-hidden="true">⌄</span></summary><div class="chart"><div id="ring" aria-hidden="true"></div><div class="chart-total"><strong id="total">0</strong><span>件待办</span></div></div><div id="legend" class="legend"></div></details></aside>
@@ -37,8 +38,17 @@
           <header class="heading"><p class="kicker">课程与提醒</p><h1 id="course-title">我的课表</h1></header>
           <div class="course-card">
             <div class="course-toolbar"><label>学期<select id="course-term"></select></label><button type="button" id="course-today" aria-pressed="true">今天</button><button type="button" id="course-week" aria-pressed="false">按周查看</button></div>
-            <div id="course-week-nav" class="course-toolbar" hidden><button type="button" id="course-prev">上一周</button><strong id="course-week-label"></strong><button type="button" id="course-next">下一周</button></div>
+            <div id="course-week-nav" class="course-toolbar" hidden><button type="button" id="course-prev">上一周</button><div><strong id="course-week-label"></strong><small id="course-week-range"></small></div><button type="button" id="course-next">下一周</button><button type="button" id="course-current">回本周</button></div>
+            <section id="course-next-card" aria-labelledby="course-next-heading" hidden>
+              <h2 id="course-next-heading">下一场课</h2>
+              <strong id="course-next-title"></strong>
+              <p><time id="course-next-time"></time> <span id="course-next-periods"></span></p>
+              <p id="course-next-place"></p>
+            </section>
             <p id="course-load" role="status"></p><ul id="course-list" class="course-list"></ul>
+            <div id="course-skeleton" class="week-grid" aria-hidden="true" hidden></div>
+            <button type="button" id="course-retry" hidden>重新加载课表</button>
+            <div id="course-grid" class="week-grid" role="region" aria-label="每周课表" hidden></div>
             <details id="course-week-settings" hidden>
               <summary id="course-week-summary">设置当前周</summary>
               <form id="course-week-form">
@@ -48,7 +58,22 @@
             </details>
             <p id="course-week-status" role="status"></p>
           </div>
-          <details id="course-import" class="course-card"><summary>导入课表</summary>
+        </section>
+        <dialog id="profile" aria-labelledby="profile-title">
+          <header><button id="profile-back" class="link" aria-label="返回" autofocus>‹</button><h2 id="profile-title">个人主页</h2></header>
+          <div class="identity">
+            <span class="portrait" aria-hidden="true"></span>
+            <strong id="profile-name"></strong><span id="profile-email"></span>
+            <button class="link" id="profile-edit">编辑资料</button>
+          </div>
+          <form id="profile-form" hidden>
+            <label>昵称<input id="nickname" maxlength="20" required></label>
+            <label>更换头像<input id="portrait-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
+            <small>头像和昵称仅保存在本机浏览器。</small>
+            <div><button type="button" id="profile-cancel">取消</button> <button class="primary">保存资料</button></div>
+          </form>
+          <p id="profile-message" role="status"></p>
+          <details id="course-import" class="course-card"><summary><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M12 13v5m-2.5-2.5h5"/></svg><span>导入课表</span></summary>
             <form id="course-form">
               <label>学校导出的个人课表（.xls）<input type="file" id="course-file" accept=".xls,application/vnd.ms-excel" required></label>
               <label>学校第 1 周周一<input type="date" id="course-start" required></label>
@@ -57,14 +82,39 @@
               <button type="submit" id="course-save" class="primary" disabled>确认导入</button>
             </form>
           </details>
-          <details class="course-card"><summary>手机上课提醒</summary>
-            <p>每场课只在开课时提醒一次，不提醒智慧树或下课。iPhone 请先用 Safari 添加到主屏幕，再从桌面打开。</p>
+          <details id="profile-reminders" class="course-card"><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 0 1 14 0c0 4 2 5 2 6H3c0-1 2-2 2-6ZM10 20q2 3 4 0M12 2v2"/></svg><span>手机上课提醒</span><small id="reminder-badge"></small></summary>
+            <p id="reminder-info">每场课只提醒一次，不提醒智慧树或下课。iPhone 请先用 Safari 添加到主屏幕，再从桌面打开。</p>
             <div class="course-toolbar"><button type="button" id="course-install">添加到手机桌面</button><button type="button" id="course-enable">开启本机提醒</button><button type="button" id="course-test">发送测试通知</button><button type="button" id="course-disable">关闭本机提醒</button></div>
             <p id="course-push-state" role="status"></p>
           </details>
-        </section>
+          <button id="sign-out" type="button" class="danger">退出登录</button>
+          <footer>待办与课表 · v1.7</footer>
+        </dialog>
         <div id="notice" class="notice" hidden><p id="notice-text" role="status"></p><button type="button" id="notice-action" class="chip" hidden></button><button type="button" id="notice-close" class="link" aria-label="关闭提示">关闭</button></div>
       </section>
+      <dialog id="course-detail" aria-label="课程详情"><div class="course-detail-content"><h2 id="course-detail-title"></h2><p id="course-detail-info"></p><form method="dialog"><button>关闭</button></form></div></dialog>
+      <dialog id="task-stack" aria-label="任务卡片">
+        <div class="stack-shell">
+          <header class="stack-header"><p id="stack-position" role="status"></p><button type="button" id="stack-close" class="link" autofocus>关闭</button></header>
+          <div class="stack-stage">
+            <div class="stack-back" aria-hidden="true"></div>
+            <article class="stack-face">
+              <div class="stack-art" aria-hidden="true"></div>
+              <div class="stack-content">
+                <h2 id="stack-title"></h2><p id="stack-due"></p>
+                <p id="stack-notes"></p>
+                <div id="stack-actions"><button type="button" id="stack-edit-notes" class="link"></button><button type="button" id="stack-edit-task" class="link">编辑任务</button></div>
+                <form id="stack-note-form" hidden>
+                  <label>备注<textarea name="notes" maxlength="2000" rows="3"></textarea></label>
+                  <p id="stack-error" role="alert" class="error" hidden></p>
+                  <div class="stack-note-buttons"><button type="button" id="stack-note-cancel">取消</button><button type="submit" class="primary">保存备注</button></div>
+                </form>
+              </div>
+            </article>
+          </div>
+          <nav class="stack-navigation" aria-label="浏览任务卡片"><button type="button" id="stack-prev">上一张</button><button type="button" id="stack-next">下一张</button></nav>
+        </div>
+      </dialog>
       <dialog id="editor" aria-labelledby="editor-title">
         <form id="editor-form" class="editor-form">
           <header><h2 id="editor-title">编辑任务</h2><button type="button" class="link" data-close-editor>关闭</button></header>

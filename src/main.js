@@ -1,6 +1,9 @@
 import './style.css';
 import { client, demo, cloudStore, memoryStore } from './store.js';
 import { createScheduleUI } from './schedule-ui.js';
+import { createProfile } from './profile.js';
+import { androidApp } from './android-reminders.js';
+import { createTaskStack } from './task-stack.js';
 import { GROUPS, summarize, groupOf, isOverdue, isUrgent, fields, localInput, endOfDay } from './tasks.js';
 
 const $ = selector => document.querySelector(selector);
@@ -11,14 +14,28 @@ function message(node, text) { node.textContent = text; node.hidden = !text; }
 function readable(error, fallback) { return error instanceof Error && /[\u4e00-\u9fff]/u.test(error.message) ? error.message : fallback; }
 const auth = $('#auth'), dash = $('#dashboard'), quick = $('#quick'), editor = $('#editor'), editForm = $('#editor-form'), confirmDialog = $('#confirm');
 const courseUI = createScheduleUI(client);
+const profile = createProfile(courseUI);
 const fmt = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const shortFmt = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const formatDue = value => `${shortFmt.format(new Date(value))} 截止`;
 const preferredMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let store, userId, deck = [], view = 'pending', filter = null, expanded = null, editing = null, editTrigger, editBusy = false;
+let store, userId, deck = [], view = 'pending', filter = null, editing = null, editTrigger, editBusy = false;
+const stack = createTaskStack({
+  saveNote: async (id, notes) => {
+    let saved;
+    await write(s => s.edit(id, { notes }), row => { saved = row; put(row); });
+    return saved;
+  },
+  editTask: row => openEditor(row, taskTitle(row.id)),
+  confirmDiscard: () => ask('放弃未保存的备注？', '关闭后，这次修改不会保留。', '放弃修改'),
+  restoreFocus: id => (taskTitle(id) || $(`[data-view="${view}"]`))?.focus({ preventScroll: true }),
+  formatDue: value => `截止：${fmt.format(new Date(value))}`
+});
+function taskTitle(id) { return $(`#${view}-list [data-focus="title-${CSS.escape(id)}"]`); }
 let loadTicket = 0, writeVersion = 0, writeCount = 0, hasLoaded = false, firstLoad = true, pendingScroll = 0, bannerAction;
 const rowBusy = new Set();
 const site = new URL(location.pathname, location.origin);
+const emailSite = androidApp ? new URL('https://cdysunny.github.io/next-todo/') : site;
 const params = new URLSearchParams(location.search);
 const requested = params.get('view');
 const callbackHash = new URLSearchParams(location.hash.slice(1));
@@ -28,13 +45,13 @@ let recovery = false, authMode = ['register', 'forgot'].includes(requested) ? re
 let awaitingRecovery = recoveryLink;
 let noticeTimer;
 
-function notice(text, label, action) {
+function notice(text, label, action, duration = 2000) {
   clearTimeout(noticeTimer);
   bannerAction = action;
   $('#notice').hidden = !text;
   $('#notice-text').textContent = text;
   message($('#notice-action'), label ?? '');
-  if (text) noticeTimer = setTimeout(closeNotice, 2000);
+  if (text) noticeTimer = setTimeout(closeNotice, duration);
 }
 function closeNotice() {
   const hadFocus = $('#notice').contains(document.activeElement);
@@ -53,12 +70,22 @@ const legendButtons = GROUPS.map((label, index) => {
   return item;
 });
 
+function updateCount(selector, current) {
+  const node = $(selector), previous = node.textContent;
+  if (previous === String(current)) return;
+  for (const animation of node.getAnimations()) animation.cancel();
+  node.textContent = current;
+  if (previous && hasLoaded && !$('#todo-view').hidden && !preferredMotion.matches) {
+    node.animate([{ transform: `translateY(${current > Number(previous) ? '65%' : '-65%'})`, opacity: .2 },
+      { transform: 'translateY(0)', opacity: 1 }], { duration: 180, easing: 'ease-out' });
+  }
+}
 function render() {
   if (!store) return;
   const now = Date.now(), { pending, done, counts } = summarize(deck, now);
   const visiblePending = filter === null ? pending : pending.filter(row => groupOf(row, now) === filter);
-  $('#pending-count').textContent = pending.length;
-  $('#done-count').textContent = done.length;
+  updateCount('#pending-count', pending.length);
+  updateCount('#done-count', done.length);
   $('#total').textContent = pending.length;
   let start = 0;
   const stops = counts.flatMap((count, index) => {
@@ -81,10 +108,10 @@ function render() {
   const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
   if (hasLoaded) {
     const items = view === 'pending' ? visiblePending : done;
-    const renderKey = JSON.stringify([view, filter, expanded, [...rowBusy], items.map(t => [t, isUrgent(t, now), isOverdue(t, now)]), pending[0]?.id]);
+    const renderKey = JSON.stringify([view, filter, [...rowBusy], items.map(t => [t, isUrgent(t, now), isOverdue(t, now)]), pending[0]?.id]);
     if (list.dataset.renderKey !== renderKey) {
       list.dataset.renderKey = renderKey;
-      if (items.length) list.replaceChildren(...items.map(t => makeRow(t, now, t.id === pending[0]?.id)));
+      if (items.length) list.replaceChildren(...items.map(t => makeRow(t, now, t.id === pending[0]?.id, items)));
       else list.replaceChildren(el('p', view === 'done' ? '还没有已完成的任务。' : filter === null ? '暂时没有待办，记下你想做的第一件事吧。' : '这个分组暂时没有任务。', 'empty'));
       if (focusKey) (list.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`) || $(`[data-view="${view}"]`)).focus({ preventScroll: true });
     }
@@ -94,7 +121,7 @@ function render() {
   }
 }
 
-function makeRow(row, now, next) {
+function makeRow(row, now, next, items) {
   const article = el('article', null, 'task');
   if (next) article.dataset.next = '';
   const line = el('div', null, 'task-line');
@@ -104,15 +131,10 @@ function makeRow(row, now, next) {
   check.setAttribute('aria-pressed', String(Boolean(row.completed_at)));
   check.setAttribute('aria-disabled', String(rowBusy.has(row.id)));
   const glyph = el('span', '✓'); glyph.setAttribute('aria-hidden', 'true'); check.append(glyph);
-  const title = button('', 'task-title', () => {
-    const old = expanded && dash.querySelector(`[data-focus="title-${CSS.escape(expanded)}"]`);
-    if (old && old !== title) setFold(old, false);
-    expanded = expanded === row.id ? null : row.id;
-    setFold(title, expanded === row.id);
-  });
+  const title = button('', 'task-title', () => stack.open(items, row.id));
   title.dataset.focus = `title-${row.id}`;
-  const detailId = `details-${row.id}`;
-  title.setAttribute('aria-controls', detailId);
+  title.setAttribute('aria-haspopup', 'dialog');
+  title.setAttribute('aria-controls', 'task-stack');
   const tags = el('span', null, 'task-meta');
   if (next) tags.append(el('span', '建议先做', 'label next'));
   if (row.is_important) tags.append(el('span', '重要', 'label'));
@@ -121,27 +143,24 @@ function makeRow(row, now, next) {
   if (row.due_at) tags.append(el('span', formatDue(row.due_at)));
   else if (row.completed_at) tags.append(el('span', `${shortFmt.format(new Date(row.completed_at))} 完成`));
   else if (!tags.childElementCount) tags.append(el('span', '无截止时间'));
-  const arrow = el('span', '⌄', 'chevron'); arrow.setAttribute('aria-hidden', 'true');
+  const arrow = el('span', '›', 'chevron'); arrow.setAttribute('aria-hidden', 'true');
   title.append(el('strong', row.title), tags, arrow);
-  const fold = el('div', null, 'fold'); fold.id = detailId;
-  const inner = el('div'), info = el('div', null, 'task-details');
-  const edit = button('编辑', 'link', () => openEditor(row, edit));
-  edit.dataset.focus = `edit-${row.id}`;
-  info.append(el('p', row.due_at ? `截止：${fmt.format(new Date(row.due_at))}` : '未设置截止时间'), el('p', row.notes || '无备注', 'task-notes'), edit);
-  inner.append(info); fold.append(inner); line.append(check, title); article.append(line, fold);
-  setFold(title, row.id === expanded, fold);
+  line.append(check, title);
+  if (row.completed_at) {
+    line.classList.add('task-line-completed');
+    const remove = button('删除', 'link task-delete', () => void removeCompleted(row));
+    remove.dataset.focus = `delete-${row.id}`;
+    remove.setAttribute('aria-label', `删除：${row.title}`);
+    remove.setAttribute('aria-disabled', String(rowBusy.has(row.id)));
+    line.append(remove);
+  }
+  article.append(line);
   return article;
-}
-function setFold(title, isOpen, panel = document.getElementById(title.getAttribute('aria-controls'))) {
-  if (!panel) return;
-  title.setAttribute('aria-expanded', String(isOpen));
-  panel.toggleAttribute('data-open', isOpen);
-  panel.inert = !isOpen;
 }
 function changeView(next) {
   if (view === next) return;
   if (view === 'pending') pendingScroll = window.scrollY;
-  view = next; expanded = null;
+  view = next;
   render();
   if (next === 'pending') window.scrollTo({ top: pendingScroll, behavior: 'instant' });
 }
@@ -187,14 +206,48 @@ async function write(operation, update) {
   }
 }
 function put(row) { deck = [...deck.filter(t => t.id !== row.id), row]; render(); }
+function removeFromDeck(id) {
+  deck = deck.filter(task => task.id !== id);
+  render();
+}
+async function removeCompleted(row) {
+  if (!store || rowBusy.has(row.id) || confirmDialog.open) return;
+  const source = store;
+  if (!await ask('删除这件已完成任务？', `「${row.title}」删除后不可恢复。`, '删除') || store !== source
+    || rowBusy.has(row.id) || !deck.find(task => task.id === row.id)?.completed_at) return;
+  rowBusy.add(row.id); render();
+  try {
+    if (await write(s => s.remove(row.id), () => removeFromDeck(row.id))) notice(`已删除：${row.title}`);
+  } catch (error) { notice(readable(error, '未能删除任务，请重试。')); }
+  finally { if (store === source) { rowBusy.delete(row.id); render(); } }
+}
+async function settleCompletedRow(id) {
+  const control = $(`#pending-list [data-focus="check-${CSS.escape(id)}"]`);
+  if (!control || view !== 'pending' || $('#todo-view').hidden || preferredMotion.matches) return;
+  const article = control.closest('article');
+  const height = article.getBoundingClientRect().height;
+  control.dataset.settled = '';
+  article.style.overflow = 'hidden';
+  const animation = article.animate([
+    { height: `${height}px`, opacity: 1, offset: 0 },
+    { height: `${height}px`, opacity: 1, offset: .27 },
+    { height: '0px', opacity: 0, borderBlockWidth: '0px', marginBlockEnd: '-7px' }
+  ], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+  await animation.finished.catch(() => {});
+}
 async function setCompleted(row, completed) {
   if (rowBusy.has(row.id)) return;
   const source = store;
+  message($('#task-action-error'), '');
   rowBusy.add(row.id); render();
   try {
-    if (!await write(s => s.edit(row.id, { completed_at: completed ? new Date().toISOString() : null }), put)) return;
-    notice(`${completed ? '已完成' : '已重新打开'}：${row.title}`, completed ? '撤销' : null, completed ? () => void setCompleted(row, false) : null);
-  } catch (error) { notice(readable(error, '暂时无法更新任务。'), '重试', () => void setCompleted(row, completed)); }
+    if (!await write(async s => {
+      const saved = await s.edit(row.id, { completed_at: completed ? new Date().toISOString() : null });
+      if (completed && source === store) await settleCompletedRow(row.id);
+      return saved;
+    }, put)) return;
+    notice(`${completed ? '已完成' : '已重新打开'}：${row.title}`, completed ? '撤销' : null, completed ? () => void setCompleted(row, false) : null, completed ? 5000 : 2000);
+  } catch (error) { message($('#task-action-error'), readable(error, `「${row.title}」更新失败，请检查网络后重试。`)); }
   finally { if (store === source) { rowBusy.delete(row.id); render(); } }
 }
 
@@ -264,7 +317,11 @@ async function requestEditorClose() {
 }
 for (const b of $$('[data-close-editor]')) b.onclick = () => void requestEditorClose();
 editor.addEventListener('cancel', event => { event.preventDefault(); void requestEditorClose(); });
-function editorBusy(value) { editBusy = value; for (const control of editForm.querySelectorAll('button,input,textarea')) control.disabled = value; }
+function editorBusy(value, saving = false) {
+  editBusy = value;
+  for (const control of editForm.querySelectorAll('button,input,textarea')) control.disabled = value;
+  editForm.querySelector('[type="submit"]').textContent = saving ? '保存中…' : '保存';
+}
 editForm.onsubmit = async event => {
   event.preventDefault(); if (!editing || editBusy || editor.dataset.closing) return;
   const source = store, id = editing.id; let values;
@@ -274,7 +331,7 @@ editForm.onsubmit = async event => {
     return value !== (key === 'notes' ? editing.notes || null : editing[key]);
   }));
   if (!Object.keys(patch).length) { await closeEditor(); return; }
-  editorBusy(true); message($('#editor-error'), '');
+  editorBusy(true, true); message($('#editor-error'), '');
   try { if (await write(s => s.edit(id, patch), put)) { await closeEditor(); if (source === store) notice(`已保存：${values.title}`); } }
   catch (error) { message($('#editor-error'), readable(error, '未能保存修改，已保留输入，请重试。')); }
   finally { if (source === store) editorBusy(false); }
@@ -285,7 +342,7 @@ $('#delete-task').onclick = async () => {
   if (!await ask('删除这件待办？', `「${row.title}」删除后不可恢复。`, '删除') || source !== store) return;
   editorBusy(true); message($('#editor-error'), '');
   try {
-    if (await write(s => s.remove(row.id), () => { deck = deck.filter(t => t.id !== row.id); if (expanded === row.id) expanded = null; render(); })) {
+    if (await write(s => s.remove(row.id), () => removeFromDeck(row.id))) {
       await closeEditor(); if (source === store) notice(`已删除：${row.title}`);
     }
   } catch (error) { message($('#editor-error'), readable(error, '未能删除任务，请重试。')); }
@@ -293,31 +350,36 @@ $('#delete-task').onclick = async () => {
 };
 
 function clearDashboard() {
+  profile.reset();
   courseUI.reset();
-  store = null; userId = null; deck = []; view = 'pending'; filter = null; expanded = null; editing = null; editTrigger = null;
+  stack.reset();
+  store = null; userId = null; deck = []; view = 'pending'; filter = null; editing = null; editTrigger = null;
   hasLoaded = false; writeCount = 0; rowBusy.clear(); pendingScroll = 0; loadTicket++;
   if (confirmDialog.open) confirmDialog.close(); if (editor.open) editor.close();
   delete editor.dataset.closing; editForm.reset(); editorBusy(false); message($('#editor-error'), '');
   quick.reset(); quickBusy = false; quick.querySelector('[type="submit"]').disabled = false; quick.querySelector('[type="submit"]').textContent = '＋ 添加';
-  openQuickDue(false); showQuickDue(); message($('#quick-error'), ''); notice('');
+  openQuickDue(false); showQuickDue(); message($('#quick-error'), ''); message($('#task-action-error'), ''); notice('');
+  for (const selector of ['#pending-count', '#done-count']) $(selector).textContent = '';
   for (const list of [$('#pending-list'), $('#done-list')]) { list.replaceChildren(); delete list.dataset.renderKey; }
 }
-function showDashboard(id) {
+function showDashboard(id, email) {
   if (store && userId === id) return;
   clearDashboard(); userId = id; store = demo ? memoryStore() : cloudStore(id);
-  auth.hidden = true; auth.replaceChildren(); dash.hidden = false; $('#demo-note').hidden = !demo; $('#sign-out').hidden = demo;
+  auth.hidden = true; auth.replaceChildren(); dash.hidden = false; $('#demo-note').hidden = !demo;
   courseUI.reset(demo ? undefined : id); courseUI.showFromNotification();
+  profile.reset(id, email);
+  if (demo && params.has('profile')) $('#profile-open').click();
   render(); void load(true);
 }
 
-function authURL(mode) { const target = new URL(site); if (mode !== 'login') target.searchParams.set('view', mode); return target; }
+function authURL(mode, base = site) { const target = new URL(base); if (mode !== 'login') target.searchParams.set('view', mode); return target; }
 function authLink(label, mode) {
   const node = el('a', label); node.href = authURL(mode);
   node.addEventListener('click', event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); awaitingRecovery = false; history.pushState({}, '', authURL(mode)); authMode = mode; showAuth(mode); });
   return node;
 }
 function showAuth(mode, initialNotice = '') {
-  dash.hidden = true; $('#sign-out').hidden = true; auth.hidden = false;
+  dash.hidden = true; $('#profile-open').hidden = true; auth.hidden = false;
   const names = { login: '登录', register: '注册', forgot: '找回密码', reset: '设置新密码', expired: '链接无效或已过期', unconfigured: '站点尚未配置', loading: '正在检查登录状态…' };
   const box = el('div', null, 'auth-card'), title = el('h1', names[mode]); title.id = 'auth-title'; box.append(title); auth.replaceChildren(box);
   if (mode === 'loading') return;
@@ -347,6 +409,33 @@ function showAuth(mode, initialNotice = '') {
   if (mode !== 'forgot') addInput(mode === 'reset' ? '新密码（至少 8 个字符）' : mode === 'register' ? '密码（至少 8 个字符）' : '密码', 'password', 'password', mode === 'login' ? 'current-password' : 'new-password');
   if (mode === 'reset') addInput('再次输入新密码', 'password', 'repeat', 'new-password');
   const submit = el('button', { login: '登录', register: '注册', forgot: '发送重置邮件', reset: '保存新密码' }[mode], 'primary'); submit.type = 'submit';
+  const isRegistration = mode === 'register';
+  let invalidField, shake;
+  function clearRegistrationError() {
+    invalidField?.removeAttribute('aria-invalid');
+    invalidField?.removeAttribute('aria-describedby');
+    invalidField = undefined;
+    shake?.cancel();
+    shake = undefined;
+  }
+  function showRegistrationError(input, text) {
+    invalidField = input;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', failure.id);
+    message(failure, text);
+    input.focus();
+    if (!preferredMotion.matches) shake = input.animate([0, -4, 4, -3, 2, 0].map(x => ({
+      transform: `translateX(${x}px)`
+    })), { duration: 300, easing: 'ease-out' });
+  }
+  if (isRegistration) {
+    submit.replaceChildren(el('span', '注册', 'register-button-label'));
+    failure.id = 'register-error';
+    form.noValidate = true;
+    form.addEventListener('input', event => {
+      if (event.target === invalidField) { clearRegistrationError(); message(failure, ''); }
+    });
+  }
   form.append(failure, submit); box.append(result, form);
   const links = el('nav', null, 'auth-links'); links.setAttribute('aria-label', '账号操作');
   if (mode === 'login') links.append(authLink('创建账号', 'register'), authLink('忘记密码？', 'forgot'));
@@ -356,16 +445,25 @@ function showAuth(mode, initialNotice = '') {
     event.preventDefault(); if (submit.disabled) return;
     message(failure, ''); message(result, '');
     const email = form.elements.email?.value.trim(), password = form.elements.password?.value;
+    if (isRegistration) {
+      clearRegistrationError();
+      if (!email || form.elements.email.validity.typeMismatch) {
+        showRegistrationError(form.elements.email, email ? '请输入有效的邮箱地址。' : '请输入邮箱地址。'); return;
+      }
+      if (password.length < form.elements.password.minLength) {
+        showRegistrationError(form.elements.password, '密码至少需要 8 个字符。'); return;
+      }
+    }
     if (mode === 'reset' && password !== form.elements.repeat.value) { message(failure, '两次输入的密码不一致。'); return; }
     submit.disabled = true; form.setAttribute('aria-busy', 'true');
     try {
       if (mode === 'login') {
         const { error } = await client.auth.signInWithPassword({ email, password }); if (error) throw error;
       } else if (mode === 'register') {
-        const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: String(site) } }); if (error) throw error;
+        const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: String(emailSite) } }); if (error) throw error;
         if (!data.session) { form.reset(); message(result, '请查收邮箱验证邮件，验证之后即可登录。'); }
       } else if (mode === 'forgot') {
-        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: String(authURL('reset')) }); if (error) throw error;
+        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: String(authURL('reset', emailSite)) }); if (error) throw error;
         message(result, '如果该邮箱已注册，你将收到重置邮件。');
       } else if (mode === 'reset' && recovery) {
         const { error } = await client.auth.updateUser({ password }); if (error) throw error;
@@ -380,9 +478,12 @@ function showAuth(mode, initialNotice = '') {
 }
 
 $('#sign-out').onclick = async () => {
+  const account = userId;
+  if (!await ask('确认退出登录？', demo ? '本地预览不会退出真实账号。' : '下次使用需要重新登录。', '退出登录') || account !== userId) return;
+  if (demo) { $('#profile').close(); notice('本地预览中，没有登录真实账号。'); return; }
   const control = $('#sign-out'); control.disabled = true;
   try { await courseUI.beforeSignOut(); const { error } = await client.auth.signOut({ scope: 'local' }); if (error) throw error; }
-  catch { notice('退出登录失败，请重试。'); }
+  catch { if ($('#profile').open) $('#profile-message').textContent = '退出登录失败，请重试。'; else notice('退出登录失败，请重试。'); }
   finally { control.disabled = false; }
 };
 function authEvent(event, session) {
@@ -393,7 +494,7 @@ function authEvent(event, session) {
     showAuth('login', expired ? '会话已结束，请重新登录。' : ''); return;
   }
   if (recovery || awaitingRecovery) return;
-  if (session) { if (document.visibilityState === 'visible' && userId === session.user.id && !firstLoad) return; history.replaceState({}, '', site); showDashboard(session.user.id); }
+  if (session) { if (document.visibilityState === 'visible' && userId === session.user.id && !firstLoad) return; history.replaceState({}, '', site); showDashboard(session.user.id, session.user.email); }
   else { clearDashboard(); showAuth(authMode, authLinkError ? '验证链接无法使用，请重新申请或返回登录。' : ''); }
   firstLoad = false;
 }
@@ -409,7 +510,14 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('pageshow', event => { if (event.persisted && store) void load(); });
 setInterval(() => { if (document.visibilityState === 'visible') render(); }, 30_000);
 
-if (demo) showDashboard('demo');
+if (androidApp && !demo) {
+  import('./android-updates.js').then(module => module.setupAndroidUpdates());
+}
+if (demo) {
+  const preview = import.meta.env.DEV ? await import('./update-preview.js') : null;
+  showDashboard('demo');
+  preview?.setupUpdates(params);
+}
 else if (!client) showAuth('unconfigured');
 else {
   showAuth('loading');

@@ -22,7 +22,7 @@ test('课表隔离、原子替换、推送过期及每设备去重', async () =>
     await q('insert into auth.users values ($1),($2)', [a,b]);
     await db.exec(await readFile(new URL('../supabase/migrations/202611230001_schedule.sql', import.meta.url), 'utf8'));
     const migrations = new URL('../supabase/migrations/', import.meta.url);
-    for (const name of (await readdir(migrations)).filter(name => name.endsWith('_set_schedule_current_week.sql'))) {
+    for (const name of (await readdir(migrations)).filter(name => /_(set_schedule_current_week|schedule_blocks)\.sql$/.test(name))) {
       await db.exec(await readFile(new URL(name, migrations), 'utf8'));
     }
     await db.exec('set role anon');
@@ -30,7 +30,11 @@ test('课表隔离、原子替换、推送过期及每设备去重', async () =>
     await assert.rejects(replace([course]), { code: '42501' });
     await assert.rejects(q("select public.set_schedule_current_week('2026-2027-1', 2)"), { code: '42501' });
     await asUser(a);
+    const blocks = [[1,2,'08:30','10:05'],[3,4,'10:20','11:55']];
+    await q('select public.replace_schedule($1,$2,$3,$4)', ['2026-2027-1','2026-09-07',JSON.stringify([course]),JSON.stringify(blocks)]);
+    assert.deepEqual((await q('select blocks from schedule_terms')).rows[0].blocks, blocks);
     await replace([course, course]); await replace([course]);
+    assert.equal((await q('select blocks from schedule_terms')).rows[0].blocks, null);
     const { rows } = await q('select starts_at from schedule_classes');
     assert.equal(rows.length, 1); assert.equal(rows[0].starts_at.toISOString(), '2026-09-16T00:30:00.000Z');
     await assert.rejects(replace([{ ...course, place: '智慧树' }]), { code: '23514' });

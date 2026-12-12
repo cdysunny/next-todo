@@ -2,6 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseSchedule, readSchedule, dateCourses, beijingDate, currentWeek } from '../src/schedule.js';
+import * as timetable from '../src/week-grid.js';
+
+test('旧课表从整学期课程恢复分段，跨节不遮住其他课程，不编造结束时间', () => {
+  const rows = [{periods:'1-2-3-4',starts_at:'2026-09-06T23:45:00Z'}, {periods:'3-4',starts_at:'2026-09-07T02:00:00Z'}];
+  assert.deepEqual(timetable.termBlocks?.(rows), [[1,2,'07:45',''],[3,4,'10:00','']]);
+  assert.deepEqual(timetable.termBlocks?.(rows, [[1,4,'08:00','11:00']]), [[1,2,'07:45',''],[3,4,'10:00','']]);
+});
 
 const header = ['', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
 const lab = '\n大学物理实验-2\n老师(讲师)\n6,8,10,12([周])[01-02-03-04节]\n实验室\n';
@@ -13,6 +20,18 @@ const grid = [
   ['9-11节(18:50-21:15)', '', '', '', '', '', '\nPPT\n(智慧树网课)\n老师(讲师)\n1-8([周])[09-10节]\n智慧树ZHSWK05\n'],
   ['', '实验摘要不是第二条课程'],
 ];
+
+test('按原表生成时间轴，保留空节、单节和第12节，不猜下课时间', () => {
+  const data = parseSchedule([...grid.slice(0,3),
+    ['1节（7：45～8：30）'], ['2-3节(9:00)'],
+    ['12节(20:10-20:55)', '晚课\n老师\n1([周])[12节]\n教室']]);
+  assert.deepEqual(data.errors, []);
+  assert.deepEqual(data.blocks, [[1,1,'07:45','08:30'],[2,3,'09:00',''],[12,12,'20:10','20:55']]);
+  assert.equal(data.courses[0].time, '20:10');
+  for (const label of ['1-2节(08:20-07:30)', '1-2节(08:20-09:70)', '2-3节(10:20-12:00)']) {
+    assert.ok(parseSchedule([...grid.slice(0,4), [label]]).errors.length);
+  }
+});
 
 test('课表按周展开，跨节去重，保留换教室与非智慧树线上课', () => {
   const { term, courses, excluded, errors } = parseSchedule(grid);

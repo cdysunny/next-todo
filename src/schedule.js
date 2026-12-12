@@ -2,6 +2,7 @@ const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五
 const weekLine = /^([\d,，\-–—\s]+)\s*\(\[周\]\)\s*\[([\d,-]+)节\]$/;
 const courseKey = c => JSON.stringify([c.week, c.day, c.periods, c.title, c.place, c.teacher]);
 const two = n => String(n).padStart(2, '0');
+const clock = (hour, minute) => +hour < 24 && +minute < 60 ? two(hour) + ':' + minute : '';
 
 export function parseSchedule(rows) {
   const courses = new Map(), excluded = new Set(), errors = [], clocks = new Map();
@@ -11,14 +12,19 @@ export function parseSchedule(rows) {
 
   const blocks = [];
   for (let r = header + 1; r < rows.length; r++) {
-    const label = String(rows[r][0] ?? '').trim();
-    if (!label.match(/^\d/)) break;
-    const match = label.match(/^(\d+)(?:\s*[-–]\s*(\d+))?节\s*[(（]\s*(\d{1,2}):(\d{2})/);
-    if (!match || +match[3] > 23 || +match[4] > 59) { errors.push(`A${r + 1}：无法识别节次开始时间。`); continue; }
+    const label = String(rows[r][0] ?? '').normalize('NFKC').replace(/\s/g, '').replace(/[~–—至]/g, '-');
+    if (!label && !rows[r].some(Boolean)) continue;
+    if (!/^第?\d/.test(label)) break;
+    const match = label.match(/^第?(\d+)(?:-(\d+))?节\((\d{1,2}):(\d{2})(?:-(\d{1,2}):(\d{2}))?\)/);
+    const from = match && clock(match[3], match[4]);
+    const to = match?.[5] ? clock(match[5], match[6]) : '';
+    if (!from || (match[5] && to <= from) || (blocks.length && from < (blocks.at(-1).to || blocks.at(-1).from)) || from === blocks.at(-1)?.from) {
+      errors.push('A' + (r + 1) + '：节次时间无法识别、倒序或重叠。'); continue;
+    }
     const start = +match[1], end = +(match[2] || match[1]);
-    if (start < 1 || end < start || end > 30 || clocks.has(start)) { errors.push(`A${r + 1}：节次不正确或重复。`); continue; }
-    clocks.set(start, `${two(+match[3])}:${match[4]}`);
-    blocks.push({ r, start, end });
+    if (start <= (blocks.at(-1)?.end ?? 0) || end < start || end > 30) { errors.push(`A${r + 1}：节次不正确或重复。`); continue; }
+    clocks.set(start, from);
+    blocks.push({ r, start, end, from, to });
   }
   if (!blocks.length) errors.push('未找到可识别的节次。');
 
@@ -46,7 +52,7 @@ export function parseSchedule(rows) {
         for (let week = first; week <= last; week++) weeks.add(week);
       }
       const time = clocks.get(periods[0]);
-      if (!valid || !time || periods.some((n, j) => !n || n > 30 || (j > 0 && n !== periods[j - 1] + 1)) || periods[0] > end || periods.at(-1) < start) {
+      if (!valid || !time || periods.some((n, j) => !blocks.some(b => n >= b.start && n <= b.end) || (j > 0 && n !== periods[j - 1] + 1)) || periods[0] > end || periods.at(-1) < start) {
         errors.push(`${address}：无法识别「${title || '未命名课程'}」的周次、节次或地点。`);
       } else if (pending.some(s => s.includes('智慧树')) || place.includes('智慧树')) {
         excluded.add(title);
@@ -59,7 +65,8 @@ export function parseSchedule(rows) {
     if (pending.length) errors.push(`${address}：有未能识别的课程内容。`);
   }
   if (!courses.size && !excluded.size && !errors.length) errors.push('课表没有可识别的课程。');
-  return { term, courses: [...courses.values()].sort((a, b) => a.week - b.week || a.day - b.day || a.time.localeCompare(b.time)), excluded: [...excluded], errors };
+  return { term, blocks: blocks.map(({start,end,from,to}) => [start,end,from,to]),
+    courses: [...courses.values()].sort((a, b) => a.week - b.week || a.day - b.day || a.time.localeCompare(b.time)), excluded: [...excluded], errors };
 }
 
 export async function readSchedule(bytes) {

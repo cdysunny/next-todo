@@ -1,0 +1,49 @@
+#profile-open.release-dot { position: relative; }
+.release-dot::after {
+  content: ''; position: absolute; top: 3px; right: 2px; width: 11px; height: 11px;
+  background: #db5647; border-radius: 50%; border: 2px solid var(--paper);
+}
+.check-release {
+  display: flex; align-items: center; gap: 10px; padding: 13px; width: 100%; min-height: 64px;
+  font-weight: 650; border-radius: 12px; margin-bottom: 10px;
+}
+.check-release svg, .release-symbol svg {
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round;
+}
+.check-release svg { width: 22px; color: var(--green); }
+#profile .check-release small { margin-left: auto; color: var(--green); background: var(--tint); padding: 3px 9px; border-radius: 16px; }
+body:has(.release-sheet[open]) { overflow: hidden; }
+.release-sheet {
+  width: min(100%, 440px); max-width: 100%; max-height: 94dvh; margin: auto auto 0;
+  border-radius: 26px 26px 0 0; padding: 24px 22px max(16px, env(safe-area-inset-bottom));
+  text-align: center; overscroll-behavior: contain; box-shadow: 0 -10px 60px #13281f1a;
+}
+.release-sheet[open] { animation: release-rise 420ms var(--ease); }
+@keyframes release-rise { from { transform: translateY(100%); } 76% { transform: translateY(-6px); } to { transform: none; } }
+.release-sheet::backdrop { backdrop-filter: blur(7px); background: #162a214d; }
+.release-symbol {
+  display: grid; place-items: center; width: 58px; height: 58px; margin: 4px auto 16px;
+  background: var(--green); color: var(--on-green); border-radius: 19px; box-shadow: 0 0 0 7px var(--tint);
+}
+.release-symbol svg { width: 42px; stroke-width: 3.5; }
+#release-title { font-size: 23px; outline: none; }
+.release-meta { color: var(--muted); font-variant-numeric: tabular-nums; white-space: pre; }
+.release-notes { margin: 18px 0 14px; background: var(--paper); text-align: left; padding: 15px; border-radius: 14px; font-size: 14px; }
+.release-notes ul { padding-left: 19px; margin: 7px 0 12px; line-height: 1.9; }
+.release-notes li::marker { color: var(--green); }
+.release-notes summary { border-top: 1px solid var(--border); padding-top: 11px; cursor: pointer; color: var(--green); }
+.release-notes p { margin-top: 9px; }
+.release-hint { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.release-action { width: 100%; height: 48px; border-radius: 13px; transition: border-radius .25s; font-weight: 650; }
+.release-action.progress {
+  opacity: 1; border-radius: 24px; color: var(--ink); font-variant-numeric: tabular-nums;
+  background: linear-gradient(to right, color-mix(in srgb, var(--green) 30%, var(--tint)) var(--amount), var(--tint) var(--amount));
+}
+.release-stop, .release-later { margin-top: 5px; }
+.release-sheet .release-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28dvh; overflow: auto; margin-block: 8px; }
+.release-sheet .release-hint { overflow-wrap: anywhere; }
+.release-sheet .release-history { white-space: pre-wrap; overflow-wrap: anywhere; }
+.release-installer { padding: 22px; width: min(92%, 340px); border-radius: 22px; }
+.release-installer p { font-size: 14px; color: var(--muted); margin-top: 8px; }
+.release-installer form { margin-top: 18px; display: flex; justify-content: flex-end; gap: 8px; }
+@media (min-width: 550px) { .release-sheet { margin-bottom: 20px; border-radius: 26px; } }
